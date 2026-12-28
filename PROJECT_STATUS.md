@@ -1,103 +1,88 @@
-# Project Status — YouTube AI Studio 1.0
+# Project status, version 2.1
 
-## Release classification
+## Meaning of the labels
 
-**Integrated local prototype / release candidate. Not yet fully accepted as production Version 1.0.** The backend has passed the build-environment regression suite and synthetic landscape/vertical rendering tests. Windows Python 3.12 acceptance, frontend build, real Google OAuth and live YouTube integration remain pending.
+- **VERIFIED WORKING:** run for real during development, and the result was checked. Nothing on the path was faked.
+- **IMPLEMENTED BUT NOT LIVE-VERIFIED:** complete, and tested against a local stand-in. The real outside service was never contacted.
+- **PARTIALLY IMPLEMENTED:** useful, but part of the request is missing.
+- **NOT IMPLEMENTED:** does not exist, and the app does not pretend otherwise.
 
-## Approved architecture preserved
+## Features
 
-- Local-first Windows application.
-- Python 3.12 target; FastAPI backend; React + TypeScript + Vite dashboard.
-- SQLite / SQLAlchemy initial persistence; PostgreSQL later.
-- FFmpeg/FFprobe media engine.
-- Official Google OAuth, YouTube Data API and Analytics API.
-- Central orchestrator, persistent memory and specialized role contracts.
-- Public publishing always requires human approval.
+### Control and system
 
-## Integrated modules
+| Feature | Status |
+|---|---|
+| Dashboard with live state, costs and computer readings | VERIFIED WORKING |
+| Job queue: retries, checkpoints, cancel, crash recovery | VERIFIED WORKING |
+| Database migrations, including an upgrade from the original schema | VERIFIED WORKING |
+| Backup, verify and restore in the app | VERIFIED WORKING |
+| Automatic backups | VERIFIED WORKING |
+| Owner sign-in, host and origin checks, rate limit, audit log | VERIFIED WORKING |
+| Encrypted keys, and removal of keys from logs | VERIFIED WORKING |
+| Install, start, stop, backup and restore scripts | VERIFIED WORKING on Windows Server (GitHub). Not yet run on your Windows 11 computer |
+| Graphics card readings | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Managing several channels | PARTIALLY IMPLEMENTED: one connected channel and one profile at a time |
 
-| Module | Implemented | Operational in build environment | Tested |
-|---|---|---|---|
-| Foundation/API/database | Yes | Yes | Yes |
-| Niche/research/ideas | Yes | Yes; optional live search keys | Yes |
-| Production/FFmpeg | Yes | Yes with FFmpeg installed | Yes; landscape and vertical sample renders |
-| Publishing/monetization | Yes | Partly; requires Google credentials and consent | Safeguard/API tests; live OAuth/upload not tested |
-| Analytics/learning | Yes | Partly; manual import works, API sync needs connected channel | Yes; manual import and strategy/report tests |
-| Orchestrator/workflow | Yes | Workflow state and approval gates operational | Yes |
-| Specialized agents | 12 role contracts | Task packet preparation only | Registry and task packet tests |
-| Persistent memory | Yes | Owner-entered memory operational | Yes |
-| Dashboard | Partly | Source present; browser build not verified | Browser usability not fully tested |
-| Documentation/scripts | Yes | PowerShell scripts authored, not run on Windows | Static review only |
+### AI
 
-## 20-stage workflow
+| Feature | Status |
+|---|---|
+| Ollama, OpenAI-compatible and Anthropic providers | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Spending and call limits, cache, retries, usage records | VERIFIED WORKING (with stand-in replies) |
+| Model choice by task difficulty and by agent | VERIFIED WORKING (with stand-in replies) |
+| All 12 agents | IMPLEMENTED BUT NOT LIVE-VERIFIED: every agent ran, but no real model has answered yet |
+| 20-stage workflow | IMPLEMENTED BUT NOT LIVE-VERIFIED: all 20 stages completed with stand-ins for outside services |
 
-1. Channel setup
-2. Audience definition
-3. Topic discovery
-4. Research
-5. Idea generation
-6. Idea selection
-7. Script generation
-8. Fact-checking
-9. Footage research
-10. Rights verification
-11. Production planning
-12. Voice generation
-13. Video rendering
-14. Thumbnail generation
-15. SEO packaging
-16. Quality control
-17. Human approval
-18. YouTube publishing
-19. Analytics
-20. Learning & strategy
+### Creating
 
-The tracker persists stage state, sequence, events and explicit rights/QC/release approvals. Rendering and publishing stages require linked completed records. It is not yet an autonomous workflow runner.
+| Feature | Status |
+|---|---|
+| Source search and retrieval | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Quote checking, conflicts, research history | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Idea generation and ranking | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Audience demand and competition | PARTIALLY IMPLEMENTED: no search volume exists; competition needs a YouTube API key |
+| Script editor, versions, restore | VERIFIED WORKING |
+| Script drafting, scene rewriting, hook and retention review | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Fact-check with evidence and your decisions | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Footage search and download (4 archives) | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Media library, upload checks, rights records | VERIFIED WORKING |
+| Timeline, landscape and vertical rendering, final checks | VERIFIED WORKING |
+| NVIDIA encoding | IMPLEMENTED BUT NOT LIVE-VERIFIED: falls back to the processor |
+| Voices: Edge, Piper, Windows | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Subtitles | PARTIALLY IMPLEMENTED: timing is estimated |
+| Thumbnails from a frame or picture | VERIFIED WORKING |
+| Multitrack editing, image generation, subtitle timing from audio | NOT IMPLEMENTED |
 
-## Specialized agent contracts
+### Channel
 
-Twelve contracts: Audience Researcher, Trend Analyst, Investigative Researcher, Idea Strategist, Documentary Scriptwriter, Fact Checker, Footage Researcher, Rights Specialist, Production Planner, Analytics Analyst, Learning Analyst and Strategy Planner. Each declares responsibility, inputs, outputs, tool allowlist and memory namespaces. The central orchestrator is separate.
+| Feature | Status |
+|---|---|
+| Google sign-in, upload, thumbnail, playlists, scheduling | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Approval tied to the exact file, protection against double uploads | VERIFIED WORKING |
+| Analytics sync, traffic sources, retention, revenue | IMPLEMENTED BUT NOT LIVE-VERIFIED |
+| Manual and CSV import, comparison, reports | VERIFIED WORKING |
+| Business records and eligibility check | VERIFIED WORKING |
+| Caption track upload, thumbnail A/B tests | NOT IMPLEMENTED |
 
-## Current verification
+## Production readiness
 
-- Python compilation: passed.
-- Backend tests: 31 passed in build environment (Python 3.13.5).
-- Synthetic landscape and vertical renders: passed; MP4 streams and durations checked with FFprobe.
-- ZIP: passed `unzip -t`; final release archive contains 98 entries including source, docs, sample media and rights sidecars.
-- npm install: timed out; frontend build unverified.
-- Windows Python 3.12: not run.
-- Live Google OAuth, YouTube upload and Analytics: not run; credentials unavailable.
+**Ready for one person to use locally, starting with private uploads. Not yet proven with live services.**
 
-## Critical gaps before production sign-off
+The parts that protect your data and channel are the best tested: approvals, upload safety, limits, backups and recovery. The open risk is outside the app, where real services can behave differently from the stand-ins.
 
-1. Run installation and frontend build on the user's Windows Python 3.12 machine.
-2. Add a real authentication/CSRF security layer before any non-loopback exposure.
-3. Implement a durable job worker and recovery for long renders/uploads.
-4. Implement provider-backed LLM execution and tool sandboxing for agents.
-5. Complete script editor, claim-level fact-check workflow, thumbnail generation, SEO workspace and integrated footage research UI.
-6. Test real Google OAuth, private upload, public approval flow, thumbnail/playlist and Analytics sync with the owner's channel.
-7. Add Alembic migrations and automated backup/restore tests.
+Do these once before relying on it:
 
-## Version 2.0 roadmap
+1. Install it and render the sample project.
+2. Connect a model, then run one agent and read its result.
+3. Run one workflow about a topic you know well. Check the facts yourself.
+4. Connect YouTube and upload one short **private** video.
+5. Fetch analytics, and compare the figures with YouTube Studio.
+6. Restore a backup.
 
-- Provider abstraction and model routing (LiteLLM/internal provider interface) with cost limits.
-- Durable database-backed job queue, retries, checkpoints and worker monitoring.
-- Complete 12-agent harness with structured task schemas, restricted tool calls, run logs, human handoffs and evaluation tests.
-- Script editor, source-to-claim fact-check matrix, footage discovery and rights evidence capture.
-- Thumbnail design/generation and SEO packaging workspace.
-- Scheduled analytics sync, weekly report scheduler, richer cohort/experiment analysis and evidence confidence.
-- Alembic migrations, PostgreSQL support, authentication, CSRF, secret rotation and hardened audit trail.
-- Optional Docker/cloud deployment only after local reliability is established.
+## Next steps
 
-## Owner acceptance checklist
-
-- [ ] Install with Python 3.12 on Windows.
-- [ ] `npm install` and `npm run build` pass.
-- [ ] Start/stop/backup scripts run successfully.
-- [ ] Dashboard opens and all implemented workspaces respond.
-- [ ] Both demo MP4 profiles render and play locally.
-- [ ] Connect real YouTube channel via OAuth.
-- [ ] Upload an approved private test video; verify ID/status in YouTube Studio.
-- [ ] Verify public upload approval expiry and file-hash mismatch protection.
-- [ ] Sync actual Analytics reports and verify periods/metrics.
-- [ ] Restore a backup into a test copy.
+1. Fix what the live checks above reveal. Start with the impression metrics in `backend/app/analytics/routes.py`: the names are documented, but the combination with per-video results is untested.
+2. Time subtitles from the narration audio.
+3. Upload subtitles as a YouTube caption track.
+4. Support several channel profiles.

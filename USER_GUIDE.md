@@ -1,47 +1,50 @@
-# User Guide
+# User guide
 
-## Recommended end-to-end sequence
+## Before the first video
 
-1. **Channel setup:** connect the intended YouTube channel in Publishing and verify the channel identity.
-2. **Audience definition:** review the seeded U.S. military-history niche profile and update audience assumptions as evidence accumulates.
-3. **Topic discovery:** use trend and competitor discovery. YouTube result counts are competing-content signals, not search-volume measurements.
-4. **Research:** enter a research question, add primary URLs and optionally enable web search. Inspect retrieved sources and candidate claims; verify primary documents.
-5. **Idea generation:** generate 100 ideas, inspect the scoring weights and manually select a candidate.
-6. **Script and fact-check:** draft/review the script and keep a claim-to-source matrix. The full script editor and automated claim-verification workspace are not yet implemented.
-7. **Footage and rights:** add media assets in Production. Record original URL, owner/agency, license or public-domain basis, restrictions and attribution. Never infer reuse rights from a search result.
-8. **Production planning:** create a project, assign assets and scene durations, arrange scenes, add narration/music and review subtitles.
-9. **Voice and rendering:** use optional Edge TTS or local narration. Review provider terms. Approve narration/audio and every scene before rendering.
-10. **Thumbnail and SEO:** prepare thumbnail and metadata manually. AI thumbnail generation is not integrated in this release.
-11. **Quality control:** watch the complete MP4; check audio, subtitles, claims, rights sidecar, title, thumbnail and description.
-12. **Human approval:** complete the explicit workflow release gate and separately approve the YouTube upload request.
-13. **Publishing:** create an upload request for an MP4 inside application storage. Approve using the exact confirmation phrase. If upload outcome is unknown, inspect YouTube Studio and reconcile; never retry blindly.
-14. **Analytics:** sync supported reports or import historical Studio metrics. Review periods and unavailable metrics.
-15. **Learning:** generate weekly and next-batch reports. Treat recommendations as hypotheses, not causal proof.
+1. **AI providers:** connect a model and test it.
+2. **Settings:** describe your channel. Every agent uses this profile.
+3. **Settings:** choose your defaults for length, voice and archives.
 
-## Workflow tracker
+## Make a video with a workflow
 
-The Workflow workspace persists 20 stages. Stages advance in order. Rights verification, quality control and human release approval require exact owner approval phrases. Video-render completion and YouTube-publish completion require linked successful render/upload record IDs.
+1. Open **Workflows**, enter a topic, create the workflow and press **Start**.
+2. The workflow runs until it needs you:
 
-This is an auditable workflow coordinator, not an autonomous agent pipeline.
+| Stop | You do |
+|---|---|
+| Idea selection | Choose one of the ranked ideas |
+| Script | Read it. Edit it under **Scripts** if needed, then approve |
+| Fact-check | Only if claims are not supported: fix the script, or accept the claim with a reason |
+| Rights | Check each item's licence and type the approval phrase |
+| Voice | Listen and approve |
+| Quality | Watch the video, read the checks, and approve |
+| Release | Check title, description and thumbnail, and approve |
+| Upload | Type the phrase for this exact file. Public videos need a stricter phrase |
 
-## Agents
+"Fewer stops" mode skips the idea, script and voice stops. The others always stay.
 
-The Agents workspace exposes 12 specialized role contracts across Research, Content, Media and Business. Each contract defines inputs, outputs, tool permissions and memory namespaces. “Prepare task packet” stores an auditable request envelope; it does not call an LLM or claim the agent completed the task.
+3. After the upload, the workflow waits at Analytics until YouTube has figures. Press **Try again** a few days later.
 
-## Persistent memory
+You can pause, cancel and resume. **Redo** runs a stage again and clears the stages after it. Finished work is kept after a crash or restart.
 
-Use Memory to store durable channel preferences, editorial rules and reusable operating knowledge. Never store passwords, OAuth tokens or API keys here; use `.env`.
+## Work without a workflow
 
-## Production samples
+Every step has its own page, and they share the same projects: Research, Ideas, Scripts, Fact-check, Footage, Production, Publishing and Analytics. Pages with an agent button show the run's status, cost and result.
 
-In Production, install the synthetic demo projects and render the landscape and vertical samples. These use locally generated synthetic media, not historical footage.
+## Status words
 
-## Backup
+| Word | Meaning |
+|---|---|
+| Queued | Waiting for its turn |
+| Running | Working now |
+| Awaiting approval | You must decide |
+| Blocked | An input or connection is missing. The note says which |
+| Failed | It stopped with an error. The log has the details |
+| Cancelled | You stopped it |
+| Completed | The work was done and its result is stored |
 
-Run the backup script from the project root:
+## Two rules worth knowing
 
-```powershell
-.\scripts\backup.ps1
-```
-
-Backups include the database, storage and `.env`; protect the archive because it may contain credentials and private media.
+- **"Supported" in a fact-check** means a matching quote exists in a source. It does not mean the source is right.
+- **An upload with an unknown outcome** is never repeated automatically. Look in YouTube Studio, then tell the app what you found.

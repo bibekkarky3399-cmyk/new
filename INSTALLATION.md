@@ -1,93 +1,109 @@
-# Installation — Windows
+# Installation on Windows 11
 
-## Requirements
-
-- Windows 10/11 x64.
-- Python 3.12 (target runtime).
-- Node.js LTS with npm.
-- FFmpeg and FFprobe on PATH.
-- Google Cloud OAuth client only if connecting YouTube.
-
-## 1. Extract and create environment
-
-Extract the project to a writable path such as `C:\YouTubeAIStudio`. Open PowerShell there:
+## 1. Install the requirements
 
 ```powershell
-py -3.12 --version
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r backend\requirements.txt
+winget install Python.Python.3.12
+winget install OpenJS.NodeJS.LTS
+winget install Gyan.FFmpeg
 ```
 
-If activation is blocked, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in the current terminal and activate again.
+Open a **new** PowerShell window afterwards, so it finds them.
 
-## 2. Install frontend packages
+## 2. Install and start
+
+In the project folder:
 
 ```powershell
-cd frontend
-npm install
-npm run build
-cd ..
+.\scripts\install.ps1
 ```
-
-## 3. Install FFmpeg
-
-Install a trusted Windows FFmpeg build, add the directory containing `ffmpeg.exe` and `ffprobe.exe` to PATH, then open a new PowerShell window:
-
-```powershell
-ffmpeg -version
-ffprobe -version
-```
-
-## 4. Configure environment
-
-```powershell
-Copy-Item .env.example .env
-notepad .env
-```
-
-For YouTube publishing:
-
-1. Create a Google Cloud project and enable YouTube Data API v3 and YouTube Analytics API.
-2. Configure OAuth consent and add your Google account as a test user if required.
-3. Create an OAuth client and configure the exact redirect URI `http://127.0.0.1:8000/api/publishing/oauth/callback` where supported by the selected client type.
-4. Save the client JSON outside source control; set `GOOGLE_CLIENT_SECRETS_FILE` to its absolute path.
-5. Generate a Fernet key:
-
-```powershell
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
-
-Set the result as `GOOGLE_TOKEN_ENCRYPTION_KEY` in `.env`. Losing this key makes stored OAuth tokens unreadable.
-
-Optional `BRAVE_SEARCH_API_KEY` and `YOUTUBE_API_KEY` enable live search integrations. They are not required for local idea generation or manual research.
-
-## 5. Start and verify
 
 ```powershell
 .\scripts\start.ps1
 ```
 
-Dashboard: `http://127.0.0.1:5173`  
-API docs: `http://127.0.0.1:8000/docs`  
-Readiness: `http://127.0.0.1:8000/api/system/readiness`
-
-## 6. Run tests
+If Windows blocks scripts, run this first. It applies to the current window only:
 
 ```powershell
-.\.venv\Scripts\python.exe -m compileall -q backend\app backend\tests
-$env:PYTHONPATH = "backend"
-python -m pytest backend\tests -q
-cd frontend
-npm run build
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
-## Troubleshooting
+Other commands: `.\scripts\stop.ps1` and `.\scripts\health_check.ps1`.
 
-- Port busy: stop the existing instance or update backend and Vite ports consistently.
-- Database locked: stop the app before restoring/copying the SQLite database.
-- FFmpeg unavailable: reopen PowerShell after PATH changes; check `Get-Command ffmpeg,ffprobe`.
-- OAuth redirect mismatch: Google Cloud and `.env` redirect URIs must match exactly.
-- Google API 403/quota errors: verify enabled APIs, scopes, consent, test-user status and Cloud Console quotas.
-- Frontend install failure: check network/proxy/npm registry and rerun `npm install`.
+## 3. Connect an AI model
+
+Open **AI providers**, add a provider and press **Test connection**.
+
+**Ollama (free, local).** Install it from https://ollama.com, then:
+
+```powershell
+ollama pull qwen3:8b
+```
+
+Add a provider of type Ollama with the model `qwen3:8b`. With 8 GB of video memory, stay at 7B to 8B models in 4-bit. The app runs one model call at a time and unloads the model after two minutes. Small models make more mistakes in long scripts and fact-checks. The app rejects invented quotes, but read the results.
+
+**Anthropic Claude (paid).** Create a key at https://platform.claude.com. The default model is `claude-opus-5-6`, which needs 30-day data retention on your account. For lower cost, enter `claude-sonnet-5-6` or `claude-haiku-5-5`. If Claude declines a request, Anthropic may answer with a fallback Claude model.
+
+**Other services (paid or local).** Choose "OpenAI-compatible" for OpenAI, OpenRouter, Groq or LM Studio. Enter the prices per million tokens, or spending limits cannot count these calls.
+
+Default limits are $2 a day and $20 a month. Change them under **AI providers > Limits and models**.
+
+## 4. Connect YouTube
+
+You need your own Google Cloud OAuth client:
+
+1. Open https://console.cloud.google.com and create a project.
+2. Enable **YouTube Data API v3** and **YouTube Analytics API**.
+3. Set up the OAuth consent screen and add your own Google account as a test user.
+4. Create an OAuth client of type **Web application** with this redirect address:
+   `http://127.0.0.1:8000/api/publishing/oauth/callback`
+5. Download its JSON file, and keep it outside the project folder.
+6. In `.env`, set `GOOGLE_CLIENT_SECRETS_FILE` to the full path of that file. Restart the app.
+7. Open **Publishing** and press **Connect YouTube**.
+
+While the consent screen is in "Testing", Google ends the connection after seven days and you must connect again. YouTube also keeps videos **private** when they are uploaded through a project that has not passed its API audit.
+
+## 5. Optional keys in `.env`
+
+| Setting | Gives you |
+|---|---|
+| `BRAVE_SEARCH_API_KEY` | Full web search in research. Without it, Wikipedia is searched |
+| `YOUTUBE_API_KEY` | Competing videos and their view counts |
+| `PEXELS_API_KEY` | Pexels stock footage |
+| `PIPER_VOICE_MODEL` | Offline narration with Piper |
+| `YTAI_OWNER_API_KEY` | A sign-in key. Required for access from another computer |
+
+Restart the app after changing `.env`. `.env.example` lists every setting.
+
+## 6. Update
+
+```powershell
+.\scripts\backup.ps1
+```
+
+Stop the app, copy the new files over the old ones, and run `install.ps1` again. Your database, media, `.env` and `config` folder are not part of the download. The database is upgraded at the next start, after an automatic backup.
+
+## 7. Backup and recovery
+
+| | In the app (**Jobs & system > Backups**) | `scripts\backup.ps1` |
+|---|---|---|
+| Contains | Database | Database, media, `.env`, encryption key |
+| Runs | Daily by default, last 14 kept | When you run it |
+| Use for | Undoing a mistake | A new or broken computer |
+
+To unpack and check a full backup without changing anything:
+
+```powershell
+.\scripts\restore.ps1 -BackupZip .\backups\YouTubeAIStudio-Backup-20260101-120000.zip
+```
+
+To replace your live data, stop the app and add `-Apply`. The previous data is moved to `backups\before-restore-<time>`.
+
+A full backup contains your keys. Keep it private. If the `config` folder is lost, saved API keys and the YouTube connection cannot be read, and you enter them again.
+
+## Problems
+
+- **The app did not start:** read `logs\backend.stderr.log`. Often another program uses port 8000.
+- **FFmpeg not found:** open a new PowerShell window. Check with `ffmpeg -version`.
+- **redirect_uri_mismatch from Google:** the address in Google Cloud must match step 4 exactly.
+- **Ollama times out:** choose a smaller model, or raise the timeout in the provider's settings.

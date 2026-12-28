@@ -1,3 +1,5 @@
+> **Historical document, kept unchanged below.** It describes Version 1.0 and is no longer correct. See `AUDIT_REPORT.md` and `PROJECT_STATUS.md`.
+
 # YouTube AI Studio — Version 1.0 Completion Report
 
 **Date:** 25 December 2026  

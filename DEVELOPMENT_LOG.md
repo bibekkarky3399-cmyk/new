@@ -49,3 +49,12 @@ Added `/api/analytics` routes, `VideoPerformance`, `StrategyMemory` and `Analyti
 - Added required release documentation: INSTALLATION, USER_GUIDE, ARCHITECTURE, API_DOCUMENTATION, TEST_REPORT, PROJECT_STATUS and KNOWN_LIMITATIONS.
 - Final backend regression suite: 31 passed. Both synthetic landscape and vertical MP4 render tests passed and files decoded fully with FFmpeg.
 - Frontend dependency installation timed out; Vite build remains unverified. Windows Python 3.12 and live Google integrations remain pending.
+
+## 2026-12-28: Version 2.1
+
+- Audited V2.0 RC (`AUDIT_REPORT.md`). Rebuilt the missing `backend/app/production` package from its callers and tests.
+- Added the job worker, security middleware, encrypted keys, audit log, backups with restore, and automation.
+- Added the AI gateway with three provider types, the 12 agents and the executable 20-stage workflow.
+- Split the frontend into one file per page. Every page uses the backend's real state.
+- The app now runs as one process on port 8000. Added `install.ps1` and live restore. CI installs and runs the app on Windows.
+- A failed Google sign-in now returns to the app with a reason instead of a raw error page.

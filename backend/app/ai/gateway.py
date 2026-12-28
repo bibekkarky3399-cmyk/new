@@ -102,7 +102,7 @@ def resolve(agent_id: str | None = None, tier: str = "standard") -> Target:
                 return target_for(p)
     target = _env_target()
     if not target:
-        raise NotConfigured("No AI provider is configured. Add one in Settings, AI providers. Ollama is free and runs locally.")
+        raise NotConfigured("No AI provider is configured. Add one under AI providers. Ollama is free and runs locally.")
     return target
 
 

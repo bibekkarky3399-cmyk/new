@@ -1,69 +1,48 @@
 # Architecture
 
-## Approved deployment shape
+One Python process on `127.0.0.1:8000` serves the dashboard, the API and the background worker. Data is one SQLite file plus a storage folder. There is no other server to run.
 
-YouTube AI Studio is a local-first Windows application. The browser dashboard talks to a loopback FastAPI service. FastAPI uses SQLAlchemy and SQLite; media and exports live under `storage/`. The architecture is modular and PostgreSQL migration is a future step, not a current capability.
-
-```text
-React + TypeScript + Vite (127.0.0.1:5173)
-                 |
-                 v
-       FastAPI application (127.0.0.1:8000)
-                 |
-     +-----------+-------------+----------------+
-     |           |             |                |
-  Research   Production    Publishing       Analytics
-     |           |             |                |
-     +-----------+-------------+----------------+
-                 |
-        Orchestrator / Workflow
-        - 20 persistent stages
-        - sequential transitions
-        - approval and audit events
-        - 12 agent role contracts
-        - persistent owner memory
-                 |
-       SQLAlchemy / SQLite database
-                 |
-        Local media / renders / logs
+```
+Browser (React) -> FastAPI -> services -> SQLite
+                       |
+                       +-> job queue -> worker threads -> FFmpeg, AI providers, YouTube, archives
 ```
 
-## Backend modules
+## Backend, `backend/app`
 
-- `app/api`: health, project and readiness endpoints.
-- `app/intelligence`: niche, source retrieval, research reports, trend observations, competitor records and idea scoring.
-- `app/production`: media library, rights records, timeline validation, TTS integration, FFmpeg rendering and FFprobe validation.
-- `app/publishing`: OAuth, encrypted credentials, YouTube Data API operations, approval, monetization and business tracking.
-- `app/analytics`: YouTube Analytics sync, historical import, comparison, strategy memory and reports.
-- `app/orchestrator`: workflow state machine, approval gates, agent registry/task contracts and persistent memory.
-- `app/models`: SQLAlchemy persistence models.
+| Folder | Responsibility |
+|---|---|
+| `core` | Security middleware, encrypted secrets, safe web access, job queue, audit, logging, settings |
+| `ai` | Providers (Ollama, OpenAI-compatible, Anthropic) and the gateway for limits, cache, retries, validation and cost |
+| `orchestrator` | `registry` (contracts), `agents` (the 12 agents), `pipeline` (the 20 stages) |
+| `intelligence` | Channel profile, search, source retrieval, ideas, trends |
+| `content` | Script versions, claims, footage candidates, metadata |
+| `production` | Assets, timeline, rendering, subtitles, voice, thumbnails, quality checks |
+| `publishing` | Google sign-in, uploads, playlists, business records |
+| `analytics` | Sync, import, comparisons, reports |
+| `system` | Backups, resource readings, automation |
+| `database` | Session handling and migrations |
 
-## Workflow and agent harness
+## Frontend, `frontend/src`
 
-The orchestrator persists the 20 ordered workflow stages. A stage cannot be started/completed while a preceding stage is incomplete. Rights clearance, QC and workflow release use exact approval phrases and actor/timestamp audit events. Rights, QC and release stages cannot be skipped. QC and release require an FFprobe-validated render record. Publishing and rendering stages require linked completed records. Reopening/blocking a stage invalidates downstream completion claims.
+`api.ts` is the only place that calls the backend. `ui.tsx` holds shared parts. `pages/` has one file per workspace.
 
-Twelve specialized role contracts map to the approved core responsibilities: Audience, Trends, Research, Ideas, Scripts, Fact-check, Footage, Rights, Production, Analytics, Learning and Strategy. The central orchestrator coordinates stage progression. Each role declares input/output contracts, tools and memory namespaces. Current dispatch stores a task packet with status `prepared`; it does not run an LLM autonomously.
+## Main decisions
 
-## Persistence
+**Jobs.** Work is saved in `durable_jobs` before it starts. Five lanes (general, media, ai, workflow, upload) each run one job at a time, so two renders or two model calls never compete for memory. A running job writes a heartbeat. After a crash it is queued again and continues from its checkpoint. Temporary errors retry with growing delays. **Uploads are never retried automatically**: an interrupted upload becomes "unknown" and waits for the owner.
 
-SQLite is initialized using SQLAlchemy `create_all` at startup. There are no Alembic migrations yet. Back up before updating the application. For a clean new install the schema is created automatically; existing schema changes require an explicit migration or a backed-up database rebuild.
+**AI calls.** Every call goes through the gateway in this order: limits, cache, request, schema check, one repair attempt, usage record. Code then checks what a schema cannot, such as whether a quote exists in the source.
 
-## Media and security boundaries
+**Agents.** Each has an input schema, an output schema and a list of allowed tools. Using another tool raises an error. Agents never approve rights, releases or uploads.
 
-- Media path validation resolves paths and confines production and publishing assets to the configured storage directory.
-- Rights basis and attribution are retained in the media records and render sidecars.
-- OAuth token JSON is encrypted using Fernet before database persistence.
-- Public upload requires exact phrase, file hash match and a 10-minute approval window.
-- Upload result ambiguity is persisted as `unknown` and blocks automatic retry.
-- Default services bind to loopback only. No authentication middleware exists; never expose the app to a network.
+**Workflow.** A stage finishes only when its artifact exists. A missing input gives "blocked" with a reason. Approvals need the exact phrase and a name, and the upload approval is tied to the file's hash.
 
-## External integrations
+**Security.** Loopback only by default. Remote requests are refused until an owner key is set. The app checks the host name, the request's origin and the request rate, and writes an audit log. Keys are encrypted with a key file in `config/` and removed from logs. Web fetches cannot reach private addresses. File access stays inside the storage folder, and programs are started without a shell.
 
-- FFmpeg / FFprobe are local command-line dependencies.
-- Edge TTS is optional and requires separate review of provider terms.
-- Brave Search and YouTube Data API keys are optional.
-- YouTube OAuth, Data API and Analytics API require owner-created Google Cloud credentials and consent.
+## Database migrations
 
-## Background work
+Migrations run at startup from `backend/app/database/migrations.py`. An existing database is backed up first. Applied versions are kept in the `schema_migrations` table and shown under **Settings**.
 
-Video rendering uses FastAPI `BackgroundTasks`. This is acceptable for a single-user local prototype but is not a durable queue: process termination can interrupt work. A database-backed worker/queue is required before production-scale autonomous operation.
+To change the schema: update the model, then **append** an entry to the list. Never edit a released entry. To go back, restore the backup made before the upgrade and use the previous program version.
+
+There is no separate migration command. Start the app once to upgrade a database.

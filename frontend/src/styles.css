@@ -58,8 +58,8 @@ a{color:#b3a8ff}.muted{color:#93a2ba}.grow{flex:1;min-width:0}.page-content{min-
 video.preview{width:100%;max-height:440px;background:#000;border-radius:8px}.scene-edit{border-top:1px solid #29374e;padding:12px 0;display:grid;gap:9px}.scene-edit>header{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .login{min-height:100vh;display:grid;place-items:center;padding:20px}.login form{width:min(400px,100%);display:grid;gap:14px}.login h1{font-size:22px;margin:0}details summary{cursor:pointer;color:#b3a8ff;font-size:13.5px}details[open] summary{margin-bottom:9px}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}@media(max-width:900px){.two{grid-template-columns:1fr}.stage-body{margin-left:0}}
 @media(max-width:760px){.source-row{flex-wrap:wrap}.panel-heading{flex-wrap:wrap}.updated-label{font-size:12px}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
-.field .check, .check { display: flex; align-items: center; gap: 8px; justify-content: flex-start; }
-.check input, .field .check input { width: auto; flex: none; margin: 0; }
+.field .script-approval, .script-approval { display: flex; align-items: center; gap: 8px; justify-content: flex-start; }
+.script-approval input, .field .script-approval input { width: auto; flex: none; margin: 0; }
 .source-row > div:first-child { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .source-row > .stage-actions { flex: none; flex-wrap: nowrap; margin: 0; justify-content: flex-end; }
 @media (max-width: 640px) { .source-row:has(> .stage-actions) { flex-wrap: wrap; } .source-row > div:first-child { flex-basis: 60%; } .source-row > .stage-actions { flex-wrap: wrap; } }

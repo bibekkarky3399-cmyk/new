@@ -463,6 +463,10 @@ def test_mocked_oauth_flow_and_disconnect(client, tmp_path, monkeypatch):
     assert start.status_code == 200
     auth_url = start.json()['authorization_url']
     state = auth_url.split('state=')[1]
+    for query, outcome in (('error=access_denied', 'access_denied'), ('state=forged&code=fake-code', 'link_expired')):
+        bad = client.get(f'/api/publishing/oauth/callback?{query}', follow_redirects=False)
+        assert bad.status_code == 307 and bad.headers['location'].endswith(f'/?youtube={outcome}')
+        assert client.get('/api/publishing/status').json()['connected'] is False
     cb = client.get(f'/api/publishing/oauth/callback?state={state}&code=fake-code', follow_redirects=False)
     assert cb.status_code in (302, 307)
     status = client.get('/api/publishing/status').json()
