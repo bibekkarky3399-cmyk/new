@@ -2,18 +2,23 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from app.api.routes import router
 from app.intelligence.routes import router as intelligence_router
 from app.production.routes import router as production_router
 from app.publishing.routes import router as publishing_router
 from app.analytics.routes import router as analytics_router
 from app.orchestrator.routes import router as orchestrator_router
-from app.config import settings
-from app.core.job_queue import recover_stale_jobs, worker
+from app.ai.routes import router as ai_router
+from app.content.routes import router as content_router
+from app.system.routes import router as system_router
+from app.config import PROJECT_ROOT, settings
+from app.core.job_queue import PermanentError, RetryableError, recover_stale_jobs, worker
 from app.core.logging_config import configure_logging
 from app.core.security import SecurityMiddleware
 from app.database.session import initialize_database
+from app.system import automation
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -23,6 +28,7 @@ async def lifespan(app: FastAPI):
     initialize_database()
     recover_stale_jobs()
     if settings.worker_enabled:
+        worker.every_tick(automation.tick)
         worker.start()
     logger.info("Application startup complete.")
     yield
@@ -50,13 +56,35 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
     return JSONResponse(status_code=500, content={"detail": "An unexpected server error occurred."})
 
-@app.get("/")
-def root():
-    return {"app": settings.app_name, "version": settings.app_version, "docs": "/docs"}
+@app.exception_handler(PermanentError)
+async def permanent_error_handler(request: Request, exc: PermanentError):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
-app.include_router(router)
-app.include_router(intelligence_router)
-app.include_router(production_router)
-app.include_router(publishing_router)
-app.include_router(analytics_router)
-app.include_router(orchestrator_router)
+
+@app.exception_handler(RetryableError)
+async def retryable_error_handler(request: Request, exc: RetryableError):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(FileNotFoundError)
+async def missing_file_handler(request: Request, exc: FileNotFoundError):
+    logger.warning("Missing file on %s: %s", request.url.path, exc)
+    return JSONResponse(status_code=404, content={"detail": "The file was not found."})
+
+
+for item in (router, intelligence_router, production_router, publishing_router, analytics_router, orchestrator_router, ai_router, content_router, system_router):
+    app.include_router(item)
+
+# The built interface is served by this process, so everyday use needs one program and one port.
+FRONTEND = PROJECT_ROOT / "frontend" / "dist"
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    if (FRONTEND / "index.html").is_file():
+        return FileResponse(FRONTEND / "index.html", headers={"Cache-Control": "no-cache"})
+    return {"app": settings.app_name, "version": settings.app_version, "docs": "/docs", "note": "The interface has not been built yet. Run scripts/install.ps1."}
+
+
+if (FRONTEND / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=FRONTEND / "assets"), name="assets")

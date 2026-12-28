@@ -7,8 +7,8 @@ class UploadCreateRequest(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=160)
     video_path: str = Field(min_length=1)
     title: str = Field(min_length=1, max_length=100)
-    description: str = ""
-    tags: list[str] = Field(default_factory=list)
+    description: str = Field(default="", max_length=5000)
+    tags: list[str] = Field(default_factory=list, max_length=100)
     category_id: str = "27"
     privacy_status: Literal["private", "unlisted", "public"] = "private"
     publish_at: str | None = None
@@ -25,6 +25,7 @@ class UploadApproveRequest(BaseModel):
 class UploadReconcileRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     youtube_video_id: str = ""
+    not_uploaded: bool = False  # owner checked YouTube Studio and no video exists
 
 
 class PlaylistCreateRequest(BaseModel):

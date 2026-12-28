@@ -135,6 +135,8 @@ def cancel_render(render_id: int, db: Session = Depends(get_db)):
     job = db.query(DurableJob).filter(DurableJob.job_type == 'production_render', DurableJob.ref_id == r.id, DurableJob.status.in_(ACTIVE)).first()
     if job:
         request_cancel(db, job)
+    elif engine.render_lock.locked() and r.status == 'rendering':
+        raise HTTPException(409, 'A workflow is running this render. Cancel the workflow instead.')
     else:
         r.status, r.error = 'cancelled', 'Cancelled by owner.'
         db.commit()

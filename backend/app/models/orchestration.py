@@ -16,6 +16,10 @@ class WorkflowProject(Base):
     source_idea_id: Mapped[str] = mapped_column(String(80), default='')
     status: Mapped[str] = mapped_column(String(30), default='active')
     stages_json: Mapped[list] = mapped_column(JSON, default=list)
+    # Added by migration 0005. config: owner choices; context: IDs and validated outputs passed between stages.
+    config_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    context_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    run_state: Mapped[str] = mapped_column(String(20), default='idle')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -41,6 +45,16 @@ class AgentRun(Base):
     output_json: Mapped[dict] = mapped_column(JSON, default=dict)
     error: Mapped[str] = mapped_column(Text, default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Added by migration 0005.
+    task: Mapped[str] = mapped_column(String(80), default='')
+    provider: Mapped[str] = mapped_column(String(120), default='')
+    model: Mapped[str] = mapped_column(String(160), default='')
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float | None] = mapped_column(nullable=True)
+    tool_calls_json: Mapped[list] = mapped_column(JSON, default=list)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class MemoryEntry(Base):

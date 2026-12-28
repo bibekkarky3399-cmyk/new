@@ -28,6 +28,8 @@ class VideoPerformance(Base):
     packaging_json: Mapped[str] = mapped_column(Text, default='{}')
     production_minutes: Mapped[float] = mapped_column(Float, default=0)
     data_source: Mapped[str] = mapped_column(String(40), default='manual')
+    # JSON list of metrics that were really provided. Empty string: recorded before this was tracked. Added by migration 0005.
+    measured_json: Mapped[str] = mapped_column(Text, default='')
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     __table_args__ = (UniqueConstraint('channel_id','video_id','period_start','period_end',name='uq_video_period'),)
 

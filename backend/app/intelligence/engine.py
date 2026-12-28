@@ -6,19 +6,16 @@ manual, inferred, or unavailable so dashboard users can distinguish evidence fro
 from __future__ import annotations
 import hashlib
 import html
-import ipaddress
-import json
-import os
+import io
 import re
-import socket
-from collections import Counter
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import quote, urlparse
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.intelligence import NicheProfile, ResearchReport, ResearchSource, IdeaBatch
+from app.core.job_queue import PermanentError, RetryableError
+from app.core.net import env_key, fetch, fetch_json
+from app.models.intelligence import NicheProfile, ResearchReport, ResearchSource
 
 STARTER_SOURCES = [
     {"title": "Military Records Research", "url": "https://www.archives.gov/research/military", "publisher": "National Archives and Records Administration", "kind": "archive", "authority": "primary_official", "description": "Federal military service records, unit records, photographs, motion pictures, sound recordings and research paths across conflicts and service branches."},
@@ -82,46 +79,28 @@ def authority_for(url: str) -> tuple[str, str]:
     return "unassessed", host
 
 
-def _safe_public_https(url: str) -> None:
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise ValueError("Only public HTTPS source URLs are accepted.")
-    host = parsed.hostname.lower()
-    if host in {"localhost", "localhost.localdomain"}:
-        raise ValueError("Local URLs are not allowed.")
-    try:
-        addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-        for item in addresses:
-            ip = ipaddress.ip_address(item[4][0])
-            if not ip.is_global:
-                raise ValueError("Private or non-public network addresses are not allowed.")
-    except socket.gaierror:
-        # A DNS failure is handled as a retrieval failure, not silently trusted.
-        raise ValueError("The source hostname could not be resolved.")
-
-
 def _strip_html(raw: bytes) -> str:
     text = raw.decode("utf-8", errors="replace")
-    text = re.sub(r"(?is)<(script|style|noscript).*?>.*?</\1>", " ", text)
+    text = re.sub(r"(?is)<(script|style|noscript|nav|header|footer|svg)\b.*?>.*?</\1>", " ", text)
     text = re.sub(r"(?s)<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", html.unescape(text)).strip()
 
 
 def fetch_source(url: str) -> tuple[str, str]:
-    _safe_public_https(url)
-    req = Request(url, headers={"User-Agent": "YouTubeAIStudioResearch/1.0 (local research tool)"})
-    with urlopen(req, timeout=12) as response:
-        content_type = response.headers.get("Content-Type", "")
-        if not any(x in content_type for x in ("text/html", "text/plain", "application/pdf")):
-            raise ValueError(f"Unsupported content type: {content_type}")
-        data = response.read(1_500_000)
+    """Return (readable text, retrieval status) for a public page or PDF."""
+    data, content_type = fetch(url, 6_000_000)
     if "pdf" in content_type:
-        return "", "PDF detected; attach or download the document for text extraction."
+        from pypdf import PdfReader
+        pages = PdfReader(io.BytesIO(data)).pages[:80]
+        text = re.sub(r"\s+", " ", " ".join(page.extract_text() or "" for page in pages)).strip()
+        return (text, "retrieved") if len(text) > 200 else ("", "failed: the PDF has no readable text (probably a scan)")
+    if not any(x in content_type for x in ("text/html", "text/plain", "xhtml")):
+        raise ValueError(f"Unsupported content type: {content_type}")
     text = _strip_html(data)
-    return text[:12000], "retrieved"
+    return (text, "retrieved") if len(text) > 200 else ("", "failed: the page has too little readable text")
 
 
-def create_research_report(db: Session, topic: str, question: str, source_urls: list[str], include_starters: bool) -> ResearchReport:
+def create_research_report(db: Session, topic: str, question: str, source_urls: list[str], include_starters: bool, titles: dict[str, str] | None = None) -> ResearchReport:
     report = ResearchReport(topic=topic, question=question, status="collecting")
     db.add(report); db.commit(); db.refresh(report)
     records: list[dict] = []
@@ -135,8 +114,8 @@ def create_research_report(db: Session, topic: str, question: str, source_urls: 
             auth, host = authority_for(url)
             try:
                 excerpt, retrieval = fetch_source(url)
-                title = excerpt[:140].strip() or host
-                return {"title": title, "url": url, "publisher": host, "kind": "web", "authority": auth, "description": "", "excerpt": excerpt[:4000], "retrieval": retrieval}
+                title = (titles or {}).get(url) or excerpt[:140].strip() or host
+                return {"title": title, "url": url, "publisher": host, "kind": "web", "authority": auth, "description": "", "excerpt": excerpt[:4000], "text": excerpt[:120000], "retrieval": retrieval}
             except Exception as exc:
                 return {"title": host, "url": url, "publisher": host, "kind": "web", "authority": auth, "description": "", "excerpt": "", "retrieval": f"failed: {type(exc).__name__}: {str(exc)[:180]}"}
 
@@ -145,7 +124,7 @@ def create_research_report(db: Session, topic: str, question: str, source_urls: 
     retrieved_count = sum(1 for rec in records if rec.get("retrieval") == "retrieved")
     for rec in records:
         digest = hashlib.sha256((rec["url"] + rec.get("excerpt", "")).encode()).hexdigest()
-        db.add(ResearchSource(report_id=report.id, title=rec["title"], url=rec["url"], publisher=rec.get("publisher", ""), source_type=rec.get("kind", "web"), authority_level=rec.get("authority", "unassessed"), retrieval_status=rec.get("retrieval", "catalog_reference_not_fetched"), excerpt=rec.get("excerpt", ""), content_hash=digest))
+        db.add(ResearchSource(report_id=report.id, title=rec["title"], url=rec["url"], publisher=rec.get("publisher", ""), source_type=rec.get("kind", "web"), authority_level=rec.get("authority", "unassessed"), retrieval_status=rec.get("retrieval", "catalog_reference_not_fetched"), excerpt=rec.get("excerpt", ""), content_text=rec.get("text", ""), content_hash=digest))
     # Only extract candidate statements from fetched text; catalog descriptions are not treated as extracted claims.
     candidates = []
     for rec in records:
@@ -265,31 +244,44 @@ def score_ideas(niche: str, topic_seed: str, count: int, report: ResearchReport 
 
 
 def search_web_sources(query: str, count: int = 8) -> dict:
-    """Optional live web search via Brave Search API; no fabricated fallback results."""
-    key = os.getenv("BRAVE_SEARCH_API_KEY", "").strip()
-    if not key:
-        return {"status": "not_configured", "provider": "Brave Search API", "items": [], "message": "Set BRAVE_SEARCH_API_KEY to enable live web search from the application."}
-    from urllib.parse import urlencode
-    url = "https://api.search.brave.com/res/v1/web/search?" + urlencode({"q": query, "count": min(count, 20), "safesearch": "moderate"})
-    req = Request(url, headers={"Accept": "application/json", "X-Subscription-Token": key, "User-Agent": "YouTubeAIStudioResearch/1.0"})
+    """Live search. Brave when a key is set, otherwise Wikipedia, which is free and needs no account."""
+    key = env_key("BRAVE_SEARCH_API_KEY")
+    provider = "Brave Search API" if key else "Wikipedia"
     try:
-        with urlopen(req, timeout=15) as response: data = json.loads(response.read().decode("utf-8"))
-        results = data.get("web", {}).get("results", [])
-        items = [{"title": x.get("title", ""), "url": x.get("url", ""), "description": x.get("description", ""), "publisher": urlparse(x.get("url", "")).hostname or ""} for x in results if x.get("url", "").startswith("https://")]
-        return {"status": "live_results", "provider": "Brave Search API", "items": items}
-    except Exception as exc:
-        return {"status": "error", "provider": "Brave Search API", "items": [], "message": f"Search failed: {type(exc).__name__}"}
+        if key:
+            data = fetch_json("https://api.search.brave.com/res/v1/web/search", {"q": query, "count": min(count, 20), "safesearch": "moderate"}, {"Accept": "application/json", "X-Subscription-Token": key})
+            items = [{"title": x.get("title", ""), "url": x.get("url", ""), "description": _strip_html(x.get("description", "").encode()), "publisher": urlparse(x.get("url", "")).hostname or ""} for x in data.get("web", {}).get("results", []) if x.get("url", "").startswith("https://")]
+        else:
+            data = fetch_json("https://en.wikipedia.org/w/api.php", {"action": "query", "format": "json", "list": "search", "srsearch": query, "srlimit": min(count, 20)})
+            items = [{"title": x["title"], "url": "https://en.wikipedia.org/wiki/" + quote(x["title"].replace(" ", "_")), "description": _strip_html(x.get("snippet", "").encode()), "publisher": "en.wikipedia.org"} for x in data.get("query", {}).get("search", [])]
+        note = "" if key else "Searching Wikipedia only. Set BRAVE_SEARCH_API_KEY to search the whole web."
+        return {"status": "live_results", "provider": provider, "items": items, "message": note}
+    except (PermanentError, RetryableError, ValueError) as exc:
+        return {"status": "error", "provider": provider, "items": [], "message": f"Search failed: {exc}"}
+
+
+def pageviews(title: str, months: int = 13) -> dict:
+    """Monthly readers of one English Wikipedia article: a measured interest signal, not search volume."""
+    from datetime import date, timedelta
+    end = date.today().replace(day=1) - timedelta(days=1)
+    start = date(end.year - (months // 12), end.month, 1)
+    article = quote(title.strip().replace(" ", "_"), safe="")
+    data = fetch_json(f"https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/{article}/monthly/{start:%Y%m%d}/{end:%Y%m%d}")
+    return {"article": title, "source": "Wikimedia Pageviews", "months": [{"month": f"{x['timestamp'][:4]}-{x['timestamp'][4:6]}", "views": x["views"]} for x in data.get("items", [])]}
+
 
 def youtube_competitor_search(query: str, max_results: int = 10) -> dict:
-    key = os.getenv("YOUTUBE_API_KEY", "").strip()
+    """Live competing videos with their public view counts."""
+    key = env_key("YOUTUBE_API_KEY")
     if not key:
         return {"status": "not_configured", "provider": "YouTube Data API v3", "message": "Set YOUTUBE_API_KEY to retrieve live competing videos. No competitor metrics have been invented.", "items": []}
-    from urllib.parse import urlencode
-    from urllib.request import urlopen
-    url = "https://www.googleapis.com/youtube/v3/search?" + urlencode({"part": "snippet", "q": query, "type": "video", "maxResults": min(max_results, 25), "order": "relevance", "key": key})
+    base = "https://www.googleapis.com/youtube/v3/"
     try:
-        with urlopen(url, timeout=12) as response: data = json.loads(response.read().decode("utf-8"))
-        items = [{"title": x["snippet"]["title"], "channel": x["snippet"]["channelTitle"], "published_at": x["snippet"]["publishedAt"], "url": "https://www.youtube.com/watch?v=" + x["id"]["videoId"], "description": x["snippet"].get("description", "")[:500]} for x in data.get("items", [])]
+        found = fetch_json(base + "search", {"part": "snippet", "q": query, "type": "video", "maxResults": max(1, min(max_results, 25)), "order": "relevance", "key": key}).get("items", [])
+        ids = [x["id"]["videoId"] for x in found]
+        stats = {x["id"]: x.get("statistics", {}) for x in fetch_json(base + "videos", {"part": "statistics", "id": ",".join(ids), "key": key}).get("items", [])} if ids else {}
+        views = lambda vid: int(stats[vid]["viewCount"]) if stats.get(vid, {}).get("viewCount") else None
+        items = [{"video_id": vid, "title": html.unescape(x["snippet"]["title"]), "channel": html.unescape(x["snippet"]["channelTitle"]), "published_at": x["snippet"]["publishedAt"], "view_count": views(vid), "url": "https://www.youtube.com/watch?v=" + vid, "description": x["snippet"].get("description", "")[:500]} for vid, x in zip(ids, found)]
         return {"status": "measured_api_results", "provider": "YouTube Data API v3", "items": items}
-    except Exception as exc:
-        return {"status": "error", "provider": "YouTube Data API v3", "message": f"API request failed: {type(exc).__name__}", "items": []}
+    except (PermanentError, RetryableError, ValueError) as exc:
+        return {"status": "error", "provider": "YouTube Data API v3", "message": f"API request failed: {exc}", "items": []}

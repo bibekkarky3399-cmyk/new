@@ -1,8 +1,12 @@
 import logging
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from app.config import APP_VERSION
 from app.database.session import get_db
+from app.core.job_queue import job_dict, request_cancel, reset_for_retry, run_job_by_id, worker
+from app.models.jobs import DurableJob
 from app.models.project import Project
 from app.models.task import Task
 from app.schemas.project import ProjectCreate, ProjectRead
@@ -12,26 +16,29 @@ router = APIRouter(prefix="/api")
 
 @router.get("/health")
 def health():
-    return {"status": "ok", "service": "youtube-ai-studio", "version": "1.0.0"}
+    return {"status": "ok", "service": "youtube-ai-studio", "version": APP_VERSION}
 
 @router.get("/system/readiness")
 def system_readiness():
     import os
+    import sys
     import shutil
     from pathlib import Path
     from app.orchestrator.registry import AGENTS, STAGES
-    from app.orchestrator.runner import provider_status
+    from app.ai.gateway import status as provider_status
+    from app.core.job_queue import worker
+    from app.production.tts import providers as tts_providers
     from app.core.security import auth_enabled
     from app.database.migrations import get_schema_version
     from app.database.session import engine
     from app.production.subtitles import whisper_available
-    from app.config import settings
+    from app.config import PROJECT_ROOT, settings
     secrets_path = os.getenv("GOOGLE_CLIENT_SECRETS_FILE", "").strip()
     agent_prov = provider_status()
     schema_info = get_schema_version(engine)
     return {
         "application": "YouTube AI Studio",
-        "version": "1.2.0",
+        "version": APP_VERSION,
         "backend": "available",
         "orchestrator": "workflow_state_and_gate_engine",
         "workflow_stages": len(STAGES),
@@ -39,6 +46,8 @@ def system_readiness():
         "agent_execution": f"provider_backed:{agent_prov['active_provider']}" if agent_prov["configured"] else "prepared_task_packets_only_no_autonomous_model_worker",
         "agent_provider": agent_prov,
         "durable_job_queue": True,
+        "worker_running": worker.running,
+        "narration_available": any(p["available"] for p in tts_providers()),
         "auth_enabled": auth_enabled(),
         "csrf_origin_check": True,
         "schema_version": schema_info["current_version"],
@@ -47,57 +56,58 @@ def system_readiness():
         "ffmpeg": bool(shutil.which("ffmpeg")),
         "ffprobe": bool(shutil.which("ffprobe")),
         "whisper_available": whisper_available(),
-        "storage_directory": settings.storage_dir,
+        "storage_directory": str(settings.storage_path),
         "youtube_oauth_configured": bool(secrets_path and Path(secrets_path).expanduser().is_file()),
         "youtube_oauth_env_set": bool(secrets_path),
         "brave_search_configured": bool(os.getenv("BRAVE_SEARCH_API_KEY", "").strip()),
         "youtube_api_key_configured": bool(os.getenv("YOUTUBE_API_KEY", "").strip()),
-        "token_encryption_configured": bool(os.getenv("GOOGLE_TOKEN_ENCRYPTION_KEY", "").strip()),
-        "frontend_build": "verified_local_build",
-        "windows_acceptance": "verified_python_3_12_local",
+        "token_encryption_configured": True,
+        "frontend_build": "built" if (PROJECT_ROOT / "frontend" / "dist" / "index.html").is_file() else "not_built",
+        "platform": sys.platform,
+        "python": sys.version.split()[0],
     }
 
 
 @router.get("/system/jobs")
-def list_system_jobs(db: Session = Depends(get_db)):
-    from app.core.job_queue import job_dict
-    from app.models.jobs import DurableJob
-    rows = db.query(DurableJob).order_by(DurableJob.id.desc()).limit(100).all()
-    return [job_dict(j) for j in rows]
+def list_system_jobs(status: str | None = None, db: Session = Depends(get_db)):
+    q = db.query(DurableJob)
+    if status:
+        q = q.filter_by(status=status)
+    return [job_dict(j) for j in q.order_by(DurableJob.id.desc()).limit(200)]
+
+
+def _job(db: Session, job_id: int) -> DurableJob:
+    job = db.get(DurableJob, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return job
 
 
 @router.post("/system/jobs/{job_id}/retry")
 def retry_system_job(job_id: int, db: Session = Depends(get_db)):
-    from app.core.job_queue import job_dict, run_job_by_id
-    from app.models.jobs import DurableJob
-    job = db.get(DurableJob, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found.")
+    job = _job(db, job_id)
     if job.status not in ("failed", "cancelled"):
         raise HTTPException(status_code=409, detail="Only failed or cancelled jobs can be retried.")
-    job.status = "queued"
-    job.error = ""
-    job.attempts = 0
-    job.completed_at = None
-    db.commit()
-    result = run_job_by_id(job_id)
-    return result or job_dict(job)
+    if job.job_type in ("youtube_upload", "production_render", "workflow_run"):
+        where = {"youtube_upload": "Publishing", "production_render": "Production", "workflow_run": "Workflows"}[job.job_type]
+        raise HTTPException(status_code=409, detail=f"Retry this from {where}, where its safety checks run again.")
+    reset_for_retry(db, job)
+    if worker.running:
+        worker.wake()
+        return job_dict(job)
+    return run_job_by_id(job_id) or job_dict(job)
 
 
 @router.post("/system/jobs/{job_id}/cancel")
 def cancel_system_job(job_id: int, db: Session = Depends(get_db)):
-    from datetime import datetime, timezone
-    from app.core.job_queue import job_dict
-    from app.models.jobs import DurableJob
-    job = db.get(DurableJob, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found.")
-    if job.status in ("completed", "cancelled"):
+    job = _job(db, job_id)
+    if job.status in ("completed", "cancelled", "failed"):
         raise HTTPException(status_code=409, detail=f"Job is already {job.status}.")
-    job.status = "cancelled"
-    job.completed_at = datetime.now(timezone.utc)
-    db.commit()
+    if job.job_type == "youtube_upload" and job.status == "running":
+        raise HTTPException(status_code=409, detail="A running upload cannot be cancelled safely. Let it finish, then manage the video in YouTube Studio.")
+    request_cancel(db, job)
     return job_dict(job)
+
 
 @router.get("/dashboard/summary")
 def dashboard_summary(db: Session = Depends(get_db)):
@@ -120,11 +130,21 @@ def dashboard_summary(db: Session = Depends(get_db)):
     idea_batches = db.scalar(select(func.count()).select_from(IdeaBatch)) or 0
     media_assets = db.scalar(select(func.count()).select_from(MediaAsset)) or 0
 
+    running = db.scalar(select(func.count()).select_from(DurableJob).where(DurableJob.status.in_(["queued", "running"]))) or 0
+    failed = db.scalar(select(func.count()).select_from(DurableJob).where(DurableJob.status == "failed", DurableJob.completed_at >= datetime.now(timezone.utc) - timedelta(hours=24))) or 0
+    waiting = db.scalar(select(func.count()).select_from(WorkflowProject).where(WorkflowProject.run_state == "awaiting_approval")) or 0
+    blocked = db.scalar(select(func.count()).select_from(WorkflowProject).where(WorkflowProject.run_state.in_(["blocked", "failed"]))) or 0
+    attention = failed or blocked or waiting
+
     return {
         "projects": legacy_projects + prod_projects + workflows,
         "active_tasks": legacy_active + active_renders + pending_uploads,
         "completed_tasks": legacy_done + completed_renders + uploaded_videos,
-        "system_status": "Operational",
+        "system_status": "Needs attention" if attention else "Running" if running else "Idle",
+        "running_jobs": running,
+        "failed_jobs_24h": failed,
+        "workflows_waiting": waiting,
+        "workflows_blocked": blocked,
         "breakdown": {
             "legacy_projects": legacy_projects,
             "production_projects": prod_projects,

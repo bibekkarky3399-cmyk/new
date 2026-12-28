@@ -16,3 +16,6 @@ __all__ += ["DurableJob"]
 from app.models.jobs import JobLog
 from app.models.system import AppSetting, AuditLog
 __all__ += ["JobLog", "AppSetting", "AuditLog"]
+from app.models.ai import AIProvider, AIUsage, AICache, AgentConfig
+from app.models.content import ScriptVersion, ScriptClaim, FootageCandidate, SeoPackage
+__all__ += ["AIProvider", "AIUsage", "AICache", "AgentConfig", "ScriptVersion", "ScriptClaim", "FootageCandidate", "SeoPackage"]

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.database.session import get_db
@@ -31,11 +31,11 @@ def search_sources(query: str, max_results: int = 8):
 
 @router.post("/research")
 def research(payload: ResearchRequest, db: Session = Depends(get_db)):
-    search_result = search_web_sources(payload.topic + " US military history primary sources", 8) if payload.search_web else {"status": "disabled", "items": []}
+    search_result = search_web_sources(payload.topic, 8) if payload.search_web else {"status": "disabled", "items": []}
     discovered_urls = [x["url"] for x in search_result.get("items", []) if x.get("url")]
     all_urls = list(dict.fromkeys([str(u) for u in payload.source_urls] + discovered_urls))[:20]
     try:
-        report = create_research_report(db, payload.topic, payload.research_question, all_urls, payload.include_starter_sources)
+        report = create_research_report(db, payload.topic, payload.research_question, all_urls, payload.include_starter_sources, {x["url"]: x["title"] for x in search_result.get("items", [])})
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Research report could not be saved: {type(exc).__name__}")
     sources = db.scalars(select(ResearchSource).where(ResearchSource.report_id == report.id).order_by(ResearchSource.id)).all()
@@ -51,7 +51,7 @@ def report_detail(report_id: int, db: Session = Depends(get_db)):
     r = db.get(ResearchReport, report_id)
     if not r: raise HTTPException(status_code=404, detail="Research report not found")
     sources = db.scalars(select(ResearchSource).where(ResearchSource.report_id == r.id)).all()
-    return {"id": r.id, "topic": r.topic, "question": r.question, "status": r.status, "source_count": r.source_count, "retrieved_source_count": r.retrieved_source_count, "findings": r.findings, "conflicts": r.conflicts, "limitations": r.limitations, "sources": [source_dict(s) for s in sources]}
+    return {"id": r.id, "topic": r.topic, "question": r.question, "status": r.status, "source_count": r.source_count, "retrieved_source_count": r.retrieved_source_count, "findings": r.findings, "conflicts": r.conflicts, "limitations": r.limitations, "synthesis": r.synthesis_json or {}, "sources": [source_dict(s) for s in sources]}
 
 @router.delete("/research/reports/{report_id}")
 def delete_report(report_id: int, db: Session = Depends(get_db)):
@@ -92,7 +92,7 @@ def delete_idea_batch(batch_id: int, db: Session = Depends(get_db)):
     return {"deleted": True, "id": batch_id}
 
 @router.get("/trends/discover")
-def discover_trends(query: str = "US military history operations", max_results: int = 10, db: Session = Depends(get_db)):
+def discover_trends(query: str = Query(min_length=2, max_length=200), max_results: int = 10, db: Session = Depends(get_db)):
     result = youtube_competitor_search(query, max_results)
     observations = db.scalars(select(TrendObservation).where(TrendObservation.topic.ilike(f"%{query}%")).order_by(TrendObservation.created_at.desc()).limit(100)).all()
     historical = {"status": "observations_available" if observations else "not_available", "note": "These are user-imported dated observations, not independently collected Google Trends data." if observations else "Import dated observations from Google Trends exports or another licensed dataset to compare periods.", "observations": [{"topic": o.topic, "source": o.source, "signal_type": o.signal_type, "value": o.value, "period": o.period} for o in observations]}
@@ -113,7 +113,7 @@ def list_trend_observations(topic: str | None = None, db: Session = Depends(get_
     return [{"id": x.id, "topic": x.topic, "source": x.source, "signal_type": x.signal_type, "value": x.value, "period": x.period, "notes": x.notes, "created_at": x.created_at.isoformat()} for x in rows]
 
 @router.get("/competitors/search")
-def competitor_search(query: str = "US military history documentary", max_results: int = 10):
+def competitor_search(query: str = Query(min_length=2, max_length=200), max_results: int = 10):
     return youtube_competitor_search(query, max_results)
 
 @router.post("/competitors/import")

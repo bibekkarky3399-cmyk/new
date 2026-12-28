@@ -1,11 +1,16 @@
-import hashlib, json, os, re, secrets, shutil, subprocess
+import hashlib, json, logging, os, re, secrets, shutil, subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from sqlalchemy import update
 from sqlalchemy.orm import Session
-from app.database.session import get_db
+from app.config import settings
+from app.core import job_queue
+from app.core.job_queue import PermanentError, RetryableError, current_job, enqueue_job, register_handler
+from app.core.secrets import SecretError, decrypt, encrypt, redact
+from app.database.session import SessionLocal, get_db
 from app.models.publishing import OAuthState, YouTubeChannel, UploadRequest, MonetizationSnapshot, BusinessOpportunity, RevenueRecord, CostRecord
 from app.publishing.schemas import (
     UploadCreateRequest, UploadApproveRequest, UploadReconcileRequest,
@@ -13,20 +18,14 @@ from app.publishing.schemas import (
     RevenueCreateRequest, CostCreateRequest, PreflightRequest,
 )
 
+logger=logging.getLogger(__name__)
 router=APIRouter(prefix='/api/publishing',tags=['publishing'])
-SCOPES=['https://www.googleapis.com/auth/youtube.upload','https://www.googleapis.com/auth/youtube.readonly','https://www.googleapis.com/auth/yt-analytics.readonly','https://www.googleapis.com/auth/yt-analytics-monetary.readonly']
+MANAGE_SCOPE='https://www.googleapis.com/auth/youtube.force-ssl'  # playlists
+SCOPES=['https://www.googleapis.com/auth/youtube.upload','https://www.googleapis.com/auth/youtube.readonly','https://www.googleapis.com/auth/yt-analytics.readonly','https://www.googleapis.com/auth/yt-analytics-monetary.readonly',MANAGE_SCOPE]
 
 def _client_secrets():
     p=os.getenv('GOOGLE_CLIENT_SECRETS_FILE','').strip()
     return Path(p).expanduser() if p else None
-
-def _fernet():
-    key=os.getenv('GOOGLE_TOKEN_ENCRYPTION_KEY','').strip()
-    if not key: raise HTTPException(503,'Set GOOGLE_TOKEN_ENCRYPTION_KEY before connecting a YouTube channel. Tokens must be encrypted at rest.')
-    try:
-        from cryptography.fernet import Fernet
-        return Fernet(key.encode())
-    except Exception as exc: raise HTTPException(500,'GOOGLE_TOKEN_ENCRYPTION_KEY is not a valid Fernet key.') from exc
 
 def _load_google():
     try:
@@ -40,21 +39,22 @@ def _load_google():
 def _credentials(channel, db):
     if not channel or not channel.connected: raise HTTPException(404,'No connected YouTube channel.')
     _, Credentials, _, _ = _load_google()
-    raw=_fernet().decrypt(channel.token_ciphertext.encode()).decode()
-    info=json.loads(raw)
-    creds=Credentials.from_authorized_user_info(info,SCOPES)
+    try: info=json.loads(decrypt(channel.token_ciphertext))
+    except SecretError as exc: raise HTTPException(409,'The saved YouTube sign-in cannot be decrypted on this computer. Connect the channel again.') from exc
+    # Use the scopes the owner actually granted; asking for newer ones during a refresh is rejected by Google.
+    creds=Credentials.from_authorized_user_info(info)
     if creds.expired and creds.refresh_token:
+        from google.auth.exceptions import RefreshError, TransportError
         from google.auth.transport.requests import Request as GoogleRequest
-        creds.refresh(GoogleRequest())
-        channel.token_ciphertext=_fernet().encrypt(creds.to_json().encode()).decode(); channel.token_updated_at=datetime.now(timezone.utc); db.commit()
+        try: creds.refresh(GoogleRequest())
+        except RefreshError as exc: raise HTTPException(409,'Google no longer accepts the saved sign-in. Connect the channel again.') from exc
+        except TransportError as exc: raise HTTPException(503,'Google could not be reached. Check the internet connection.') from exc
+        channel.token_ciphertext=encrypt(creds.to_json()); channel.token_updated_at=datetime.now(timezone.utc); db.commit()
     return creds
 
 def _file_hash(path):
     p=Path(path).expanduser().resolve()
-    from app.config import PROJECT_ROOT, settings
-    storage=Path(settings.storage_dir).expanduser()
-    if not storage.is_absolute(): storage=(PROJECT_ROOT/storage).resolve()
-    if not p.is_relative_to(storage.resolve()): raise HTTPException(400,'Upload media must be inside the application storage directory.')
+    if not p.is_relative_to(settings.storage_path): raise HTTPException(400,'Upload media must be inside the application storage directory.')
     if not p.is_file(): raise HTTPException(400,'Video file does not exist.')
     if p.suffix.lower()!='.mp4': raise HTTPException(400,'Only MP4 files can be uploaded by this workflow.')
     ffprobe=shutil.which('ffprobe')
@@ -72,10 +72,14 @@ def _file_hash(path):
         for chunk in iter(lambda:f.read(1024*1024),b''): h.update(chunk)
     return p,h.hexdigest()
 
+def _granted(channel,scope):
+    try: return scope in (json.loads(decrypt(channel.token_ciphertext)).get('scopes') or [])
+    except (SecretError,ValueError): return False
+
 @router.get('/status')
 def publishing_status(db:Session=Depends(get_db)):
     ch=db.query(YouTubeChannel).filter_by(connected=True).first()
-    return {'connected':bool(ch),'channel':{'channel_id':ch.channel_id,'title':ch.title,'custom_url':ch.custom_url,'thumbnail_url':ch.thumbnail_url} if ch else None,'oauth_configured':bool(_client_secrets() and _client_secrets().is_file()),'encryption_configured':bool(os.getenv('GOOGLE_TOKEN_ENCRYPTION_KEY')),'note':'OAuth requires your own Google Cloud OAuth client and explicit consent.'}
+    return {'connected':bool(ch),'channel':{'channel_id':ch.channel_id,'title':ch.title,'custom_url':ch.custom_url,'thumbnail_url':ch.thumbnail_url} if ch else None,'oauth_configured':bool(_client_secrets() and _client_secrets().is_file()),'encryption_configured':True,'playlist_access':_granted(ch,MANAGE_SCOPE) if ch else False,'note':'OAuth requires your own Google Cloud OAuth client and explicit consent.'}
 
 @router.get('/oauth/start')
 def oauth_start(request:Request,db:Session=Depends(get_db)):
@@ -85,8 +89,10 @@ def oauth_start(request:Request,db:Session=Depends(get_db)):
     redirect_uri=os.getenv('GOOGLE_REDIRECT_URI','http://127.0.0.1:8000/api/publishing/oauth/callback')
     flow=Flow.from_client_secrets_file(str(path),scopes=SCOPES,redirect_uri=redirect_uri)
     state=secrets.token_urlsafe(32); flow.state=state
-    db.add(OAuthState(state=state,expires_at=datetime.now(timezone.utc)+timedelta(minutes=10))); db.commit()
     url,_=flow.authorization_url(access_type='offline',include_granted_scopes='true',prompt='consent')
+    # The PKCE verifier is created with the URL and must survive until the callback, which is another request.
+    db.query(OAuthState).filter(OAuthState.expires_at<datetime.now(timezone.utc)).delete()
+    db.add(OAuthState(state=state,expires_at=datetime.now(timezone.utc)+timedelta(minutes=10),code_verifier=getattr(flow,'code_verifier',None) or '')); db.commit()
     return {'authorization_url':url,'state_expires_in_seconds':600,'scopes':SCOPES}
 
 @router.get('/oauth/callback')
@@ -94,23 +100,40 @@ def oauth_callback(request:Request,state:str,code:str|None=None,error:str|None=N
     if error: raise HTTPException(400,f'Google authorization failed: {error}')
     st=db.query(OAuthState).filter_by(state=state).first()
     if not st or st.expires_at.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,'OAuth state is invalid or expired. Start connection again.')
-    db.delete(st); db.commit()
+    verifier=st.code_verifier; db.delete(st); db.commit()
+    if not code: raise HTTPException(400,'Google returned no authorization code. Start connection again.')
     path=_client_secrets()
     if not path or not path.is_file(): raise HTTPException(503,'OAuth client secrets file is not configured.')
     Flow,_,build,_=_load_google(); redirect_uri=os.getenv('GOOGLE_REDIRECT_URI','http://127.0.0.1:8000/api/publishing/oauth/callback')
-    flow=Flow.from_client_secrets_file(str(path),scopes=SCOPES,state=state,redirect_uri=redirect_uri); flow.fetch_token(code=code)
+    flow=Flow.from_client_secrets_file(str(path),scopes=SCOPES,state=state,redirect_uri=redirect_uri)
+    if verifier: flow.code_verifier=verifier
+    os.environ['OAUTHLIB_RELAX_TOKEN_SCOPE']='1'  # Google may return previously granted scopes as well
+    try: flow.fetch_token(code=code)
+    except Exception as exc:
+        logger.warning('OAuth token exchange failed: %s',type(exc).__name__)
+        raise HTTPException(502,'Google did not complete the sign-in. Start connection again.') from exc
     creds=flow.credentials; yt=build('youtube','v3',credentials=creds,cache_discovery=False)
     data=yt.channels().list(part='snippet,statistics',mine=True).execute(); items=data.get('items',[])
     if not items: raise HTTPException(400,'The authorized Google account has no accessible YouTube channel.')
     ch=items[0]; sn=ch.get('snippet',{}); cid=ch['id']; row=db.query(YouTubeChannel).filter_by(channel_id=cid).first()
+    db.query(YouTubeChannel).filter(YouTubeChannel.channel_id!=cid).update({'connected':False})
     if not row: row=YouTubeChannel(channel_id=cid); db.add(row)
-    row.title=sn.get('title',''); row.custom_url=sn.get('customUrl',''); row.thumbnail_url=sn.get('thumbnails',{}).get('default',{}).get('url',''); row.token_ciphertext=_fernet().encrypt(creds.to_json().encode()).decode(); row.connected=True; row.token_updated_at=datetime.now(timezone.utc); db.commit()
-    return RedirectResponse(os.getenv('YTAI_FRONTEND_URL','http://127.0.0.1:5173')+'/?youtube_connected=1')
+    row.title=sn.get('title',''); row.custom_url=sn.get('customUrl',''); row.thumbnail_url=sn.get('thumbnails',{}).get('default',{}).get('url',''); row.token_ciphertext=encrypt(creds.to_json()); row.connected=True; row.token_updated_at=datetime.now(timezone.utc); db.commit()
+    return RedirectResponse(os.getenv('YTAI_FRONTEND_URL','').rstrip('/')+'/?youtube_connected=1')
 
 @router.post('/oauth/disconnect')
 def disconnect(db:Session=Depends(get_db)):
-    for ch in db.query(YouTubeChannel).all(): ch.connected=False; ch.token_ciphertext=''
-    db.commit(); return {'disconnected':True}
+    revoked=None
+    for ch in db.query(YouTubeChannel).all():
+        if ch.token_ciphertext:
+            try:
+                import httpx
+                info=json.loads(decrypt(ch.token_ciphertext)); token=info.get('refresh_token') or info.get('token')
+                revoked=bool(token) and httpx.post('https://oauth2.googleapis.com/revoke',data={'token':token},timeout=10).status_code==200
+            except Exception as exc:
+                revoked=False; logger.warning('Google token revocation failed: %s',type(exc).__name__)
+        ch.connected=False; ch.token_ciphertext=''
+    db.commit(); return {'disconnected':True,'revoked_at_google':revoked,'note':'' if revoked is not False else 'The sign-in was deleted here, but Google could not confirm revocation. You can remove access at https://myaccount.google.com/permissions.'}
 
 @router.get('/channels')
 def channels(db:Session=Depends(get_db)):
@@ -136,10 +159,7 @@ def create_upload(body:UploadCreateRequest,db:Session=Depends(get_db)):
     thumb=''
     if payload.get('thumbnail_path'):
         tp=Path(payload['thumbnail_path']).expanduser().resolve()
-        from app.config import PROJECT_ROOT, settings
-        storage=Path(settings.storage_dir).expanduser()
-        if not storage.is_absolute(): storage=(PROJECT_ROOT/storage).resolve()
-        if not tp.is_relative_to(storage.resolve()): raise HTTPException(400,'Thumbnail must be inside the application storage directory.')
+        if not tp.is_relative_to(settings.storage_path): raise HTTPException(400,'Thumbnail must be inside the application storage directory.')
         if not tp.is_file(): raise HTTPException(400,'Thumbnail file does not exist.')
         if tp.suffix.lower() not in ('.jpg','.jpeg','.png'): raise HTTPException(400,'Thumbnail must be JPG or PNG.')
         if tp.stat().st_size>2*1024*1024: raise HTTPException(400,'Thumbnail must be 2 MB or smaller.')
@@ -148,7 +168,9 @@ def create_upload(body:UploadCreateRequest,db:Session=Depends(get_db)):
     db.add(row); db.commit(); db.refresh(row)
     return _upload_dict(row)
 
-def _upload_dict(x): return {'id':x.id,'idempotency_key':x.idempotency_key,'channel_id':x.channel_id,'video_path':x.video_path,'title':x.title,'privacy_status':x.privacy_status,'publish_at':x.publish_at,'approval_status':x.approval_status,'upload_status':x.upload_status,'progress':x.progress,'youtube_video_id':x.youtube_video_id,'error':x.error,'created_at':x.created_at.isoformat() if x.created_at else None}
+def _required_phrase(x): return 'APPROVE PUBLIC UPLOAD' if x.privacy_status=='public' or x.publish_at else 'APPROVE VIDEO UPLOAD'
+
+def _upload_dict(x): return {'id':x.id,'idempotency_key':x.idempotency_key,'channel_id':x.channel_id,'video_path':x.video_path,'title':x.title,'description':x.description,'tags':json.loads(x.tags_json or '[]'),'thumbnail_path':x.thumbnail_path,'playlist_id':x.playlist_id,'approved_by':x.approved_by,'required_phrase':_required_phrase(x),'privacy_status':x.privacy_status,'publish_at':x.publish_at,'approval_status':x.approval_status,'upload_status':x.upload_status,'progress':x.progress,'youtube_video_id':x.youtube_video_id,'error':x.error,'created_at':x.created_at.isoformat() if x.created_at else None}
 
 @router.get('/uploads')
 def list_uploads(db:Session=Depends(get_db)): return [_upload_dict(x) for x in db.query(UploadRequest).order_by(UploadRequest.id.desc()).all()]
@@ -158,49 +180,106 @@ def approve_upload(upload_id:int,body:UploadApproveRequest,db:Session=Depends(ge
     payload=body.model_dump()
     row=db.get(UploadRequest,upload_id)
     if not row: raise HTTPException(404,'Upload request not found.')
-    required='APPROVE PUBLIC UPLOAD' if row.privacy_status=='public' else 'APPROVE VIDEO UPLOAD'
+    required=_required_phrase(row)
+    if row.upload_status in ('uploading','uploaded','unknown'): raise HTTPException(409,f'This upload is already {row.upload_status}.')
     if payload.get('confirmation')!=required: raise HTTPException(400,f'Type exactly: {required}')
     if not str(payload.get('approved_by','')).strip(): raise HTTPException(422,'approved_by is required for the audit trail.')
     _,digest=_file_hash(row.video_path)
     if digest!=row.file_sha256: raise HTTPException(409,'Video file changed after request creation. Create a new upload request and approve it again.')
     row.approval_status='approved'; row.approval_phrase=required; row.approved_by=payload['approved_by'].strip(); row.approved_at=datetime.now(timezone.utc); row.upload_status='approved'; db.commit(); db.refresh(row); return _upload_dict(row)
 
-@router.post('/uploads/{upload_id}/upload')
-def upload_video(upload_id:int,db:Session=Depends(get_db)):
-    row=db.get(UploadRequest,upload_id)
-    if not row: raise HTTPException(404,'Upload request not found.')
-    if row.youtube_video_id: return _upload_dict(row)
+def start_upload(row,db):
+    """Check every safeguard, then claim the request so it can only ever be sent once."""
     if row.upload_status=='unknown': raise HTTPException(409,'Upload outcome is unknown. Check YouTube Studio and reconcile the video ID before retrying to avoid a duplicate public upload.')
     if row.approval_status!='approved' or not row.approved_at: raise HTTPException(403,'Human approval is required before upload.')
     if row.privacy_status=='public' and (datetime.now(timezone.utc)-row.approved_at.replace(tzinfo=timezone.utc)).total_seconds()>600: raise HTTPException(403,'Public-upload approval expired after 10 minutes. Review and approve again immediately before upload.')
     _,digest=_file_hash(row.video_path)
     if digest!=row.file_sha256: raise HTTPException(409,'Video changed after approval; prepare and approve a new request.')
-    channel=db.query(YouTubeChannel).filter_by(channel_id=row.channel_id,connected=True).first(); creds=_credentials(channel,db)
-    _,_,build,MediaFileUpload=_load_google(); yt=build('youtube','v3',credentials=creds,cache_discovery=False)
-    body={'snippet':{'title':row.title,'description':row.description,'tags':json.loads(row.tags_json),'categoryId':row.category_id},'status':{'privacyStatus':row.privacy_status}}
-    if row.publish_at: body['status']['publishAt']=row.publish_at
-    row.upload_status='uploading'; row.progress=0; row.error=''; db.commit()
-    try:
-        media=MediaFileUpload(row.video_path,chunksize=8*1024*1024,resumable=True)
-        request=yt.videos().insert(part='snippet,status',body=body,media_body=media)
-        response=None
-        while response is None:
-            chunk_status,response=request.next_chunk()
-            if chunk_status is not None:
-                row.progress=max(0,min(99,int(chunk_status.progress()*100))); db.commit()
-        video_id=response['id']; row.youtube_video_id=video_id; row.upload_status='uploaded'; row.progress=100; db.commit()
-        if row.thumbnail_path: yt.thumbnails().set(videoId=video_id,media_body=MediaFileUpload(row.thumbnail_path)).execute()
-        if row.playlist_id: yt.playlistItems().insert(part='snippet',body={'snippet':{'playlistId':row.playlist_id,'resourceId':{'kind':'youtube#video','videoId':video_id}}}).execute()
+    if not db.query(YouTubeChannel).filter_by(channel_id=row.channel_id,connected=True).first(): raise HTTPException(409,'The channel for this upload is not connected.')
+    claimed=db.execute(update(UploadRequest).where(UploadRequest.id==row.id,UploadRequest.upload_status.in_(('approved','failed'))).values(upload_status='uploading',progress=0,error='')).rowcount
+    db.commit(); db.refresh(row)
+    if not claimed: raise HTTPException(409,f'This upload is already {row.upload_status}.')
+
+def _definite_failure(exc):
+    """True when YouTube answered with a rejection, so no video can exist."""
+    status=getattr(getattr(exc,'resp',None),'status',None)
+    return status is not None and 400<=int(status)<500 and int(status) not in (408,)
+
+def perform_upload(upload_id):
+    """Send one claimed upload. An interrupted transfer becomes 'unknown' and is never retried automatically."""
+    with SessionLocal() as db:
+        row=db.get(UploadRequest,upload_id)
+        if not row: raise PermanentError('Upload request not found.')
+        if row.youtube_video_id: return _upload_dict(row)
+        if row.upload_status!='uploading': raise PermanentError(f'Upload is {row.upload_status}, not ready to send.')
+        def fail(status,message):
+            row.upload_status=status; row.error=redact(message)[:2000]; db.commit(); raise PermanentError(row.error)
+        try:
+            creds=_credentials(db.query(YouTubeChannel).filter_by(channel_id=row.channel_id,connected=True).first(),db)
+            _,_,build,MediaFileUpload=_load_google(); yt=build('youtube','v3',credentials=creds,cache_discovery=False)
+            body={'snippet':{'title':row.title,'description':row.description,'tags':json.loads(row.tags_json),'categoryId':row.category_id},'status':{'privacyStatus':row.privacy_status}}
+            if row.publish_at: body['status']['publishAt']=row.publish_at
+            media=MediaFileUpload(row.video_path,chunksize=8*1024*1024,resumable=True)
+            request=yt.videos().insert(part='snippet,status',body=body,media_body=media)
+        except HTTPException as exc: fail('failed',str(exc.detail))
+        except Exception as exc: fail('failed',f'The upload could not start: {exc}')
+        try:
+            response=None
+            while response is None:
+                chunk_status,response=request.next_chunk()
+                if chunk_status is not None:
+                    row.progress=max(0,min(99,int(chunk_status.progress()*100))); db.commit()
+                    if (ctx:=current_job()) and not ctx.cancelled(): ctx.progress(row.progress,'Uploading to YouTube')
+            row.youtube_video_id=response['id']; row.upload_status='uploaded'; row.progress=100; db.commit()
+        except Exception as exc:
+            if _definite_failure(exc): fail('failed',f'YouTube rejected the upload: {exc}')
+            fail('unknown',f'YouTube upload outcome is unknown ({type(exc).__name__}: {exc}). Check YouTube Studio and reconcile before retrying; automatic retry is blocked to prevent duplicate uploads.')
+        problems=[]
+        if row.thumbnail_path:
+            try: yt.thumbnails().set(videoId=row.youtube_video_id,media_body=MediaFileUpload(row.thumbnail_path)).execute()
+            except Exception as exc: problems.append(f'thumbnail: {exc}')
+        if row.playlist_id:
+            try: yt.playlistItems().insert(part='snippet',body={'snippet':{'playlistId':row.playlist_id,'resourceId':{'kind':'youtube#video','videoId':row.youtube_video_id}}}).execute()
+            except Exception as exc: problems.append(f'playlist: {exc}')
+        if problems: row.error=redact('The video uploaded, but a follow-up step failed. '+'; '.join(problems))[:2000]; db.commit()
         db.refresh(row); return _upload_dict(row)
-    except Exception as exc:
-        if row.youtube_video_id:
-            row.upload_status='uploaded'; row.progress=100; row.error=('Video uploaded, but a post-upload action failed: '+str(exc))[:2000]; db.commit(); db.refresh(row); return _upload_dict(row)
-        row.upload_status='unknown'; row.error=str(exc)[:2000]; db.commit(); raise HTTPException(502,'YouTube upload outcome is unknown. Check YouTube Studio and reconcile before retrying; automatic retry is blocked to prevent duplicate uploads.')
+
+def _on_upload_stale(payload,final):
+    with SessionLocal.begin() as db:
+        row=db.get(UploadRequest,int(payload['upload_id']))
+        if row and row.upload_status=='uploading':
+            if payload.get('_cancelled'): row.upload_status='approved'; row.error='Cancelled before anything was sent.'
+            else: row.upload_status='unknown'; row.error='The application stopped during this upload. Check YouTube Studio and reconcile before retrying.'
+
+register_handler('youtube_upload',lambda payload:perform_upload(int(payload['upload_id'])),lane='upload',on_stale=_on_upload_stale)
+
+@router.post('/uploads/{upload_id}/upload')
+def upload_video(upload_id:int,db:Session=Depends(get_db)):
+    row=db.get(UploadRequest,upload_id)
+    if not row: raise HTTPException(404,'Upload request not found.')
+    if row.youtube_video_id: return _upload_dict(row)
+    start_upload(row,db)
+    job=enqueue_job(db,'youtube_upload',{'upload_id':row.id},ref_id=row.id,max_attempts=1,idempotency_key=f'upload:{row.id}')
+    if not job_queue.worker.running:
+        job_queue.run_job_by_id(job.id); db.refresh(row)
+        if row.upload_status!='uploaded': raise HTTPException(502,row.error)
+    return {**_upload_dict(row),'job_id':job.id}
+
+@router.delete('/uploads/{upload_id}')
+def delete_upload(upload_id:int,db:Session=Depends(get_db)):
+    row=db.get(UploadRequest,upload_id)
+    if not row: raise HTTPException(404,'Upload request not found.')
+    if row.upload_status in ('uploading','uploaded','unknown'): raise HTTPException(409,f'An upload that is {row.upload_status} is kept as a record and cannot be deleted.')
+    db.delete(row); db.commit()
+    return {'deleted':True,'id':upload_id}
 
 @router.post('/uploads/{upload_id}/reconcile')
 def reconcile_upload(upload_id:int,body:UploadReconcileRequest,db:Session=Depends(get_db)):
     row=db.get(UploadRequest,upload_id)
     if not row: raise HTTPException(404,'Upload request not found.')
+    if body.not_uploaded:
+        if row.upload_status!='unknown': raise HTTPException(409,'Only uploads with an unknown outcome can be reconciled.')
+        row.upload_status='awaiting_approval'; row.approval_status='pending'; row.approved_at=None; row.error='Owner confirmed in YouTube Studio that no video was created. Approve again to retry.'; db.commit(); return _upload_dict(row)
     video_id=body.youtube_video_id.strip()
     if not video_id: raise HTTPException(422,'youtube_video_id is required after checking YouTube Studio.')
     if not re.fullmatch(r'[A-Za-z0-9_-]{5,64}', video_id):
@@ -223,6 +302,7 @@ def create_playlist(body:PlaylistCreateRequest,db:Session=Depends(get_db)):
     title=str(payload.get('title','')).strip()
     if not title: raise HTTPException(422,'Playlist title is required.')
     ch=db.query(YouTubeChannel).filter_by(connected=True).first(); creds=_credentials(ch,db); _,_,build,_=_load_google(); yt=build('youtube','v3',credentials=creds,cache_discovery=False)
+    if not _granted(ch,MANAGE_SCOPE): raise HTTPException(403,'Reconnect the channel to allow playlist changes. The current sign-in does not include that permission.')
     result=yt.playlists().insert(part='snippet,status',body={'snippet':{'title':title,'description':payload.get('description','')},'status':{'privacyStatus':payload.get('privacy_status','private')}}).execute()
     return {'id':result['id'],'title':result['snippet']['title']}
 

@@ -34,6 +34,7 @@ class ResearchReport(Base):
     retrieved_source_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(30), default="completed")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    synthesis_json: Mapped[dict] = mapped_column(JSON, default=dict)  # added by migration 0005
 
 
 class ResearchSource(Base):
@@ -50,6 +51,7 @@ class ResearchSource(Base):
     retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     excerpt: Mapped[str] = mapped_column(Text, default="")
     content_hash: Mapped[str] = mapped_column(String(64), default="")
+    content_text: Mapped[str] = mapped_column(Text, default="")  # added by migration 0005
     report = relationship("ResearchReport")
 
 

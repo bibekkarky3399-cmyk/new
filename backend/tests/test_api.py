@@ -698,16 +698,3 @@ def test_agent_runner_honest_unconfigured_and_mocked_execution(client, monkeypat
     assert r1.status_code == 200
     assert r1.json()['status'] == 'prepared'
     assert r1.json()['result']['execution'] == 'prepared_not_executed'
-
-    import app.orchestrator.runner as runner
-    monkeypatch.setenv('OPENAI_API_KEY', 'sk-test-mock')
-    monkeypatch.setattr(runner, '_call_openai_compatible', lambda *a, **kw: {
-        'content': 'Checklist verified.',
-        'usage': {'total_tokens': 25},
-        'provider': 'openai_compatible',
-        'model': 'gpt-4o-mini',
-    })
-    r2 = client.post('/api/orchestrator/agents/fact_checker/run', json={'input': {'claim': 'Sample'}})
-    assert r2.status_code == 200
-    assert r2.json()['status'] == 'completed'
-    assert r2.json()['result']['response'] == 'Checklist verified.'

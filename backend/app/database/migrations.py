@@ -54,6 +54,28 @@ MIGRATIONS: list[tuple[str, str, list]] = [
             "WHERE idempotency_key IS NOT NULL AND status IN ('queued','running')",
         ],
     ),
+    (
+        "0005_agents_and_pipeline",
+        "Executable workflow state, agent run accounting, full source text, research synthesis and OAuth PKCE.",
+        [
+            ("add_column", "workflow_projects", "config_json", "JSON NOT NULL DEFAULT '{}'"),
+            ("add_column", "workflow_projects", "context_json", "JSON NOT NULL DEFAULT '{}'"),
+            ("add_column", "workflow_projects", "run_state", "VARCHAR(20) NOT NULL DEFAULT 'idle'"),
+            ("add_column", "agent_runs", "task", "VARCHAR(80) NOT NULL DEFAULT ''"),
+            ("add_column", "agent_runs", "provider", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("add_column", "agent_runs", "model", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("add_column", "agent_runs", "input_tokens", "INTEGER NOT NULL DEFAULT 0"),
+            ("add_column", "agent_runs", "output_tokens", "INTEGER NOT NULL DEFAULT 0"),
+            ("add_column", "agent_runs", "cost_usd", "FLOAT"),
+            ("add_column", "agent_runs", "tool_calls_json", "JSON NOT NULL DEFAULT '[]'"),
+            ("add_column", "agent_runs", "started_at", "DATETIME"),
+            ("add_column", "agent_runs", "completed_at", "DATETIME"),
+            ("add_column", "research_sources", "content_text", "TEXT NOT NULL DEFAULT ''"),
+            ("add_column", "research_reports", "synthesis_json", "JSON NOT NULL DEFAULT '{}'"),
+            ("add_column", "video_performance", "measured_json", "TEXT NOT NULL DEFAULT ''"),
+            ("add_column", "youtube_oauth_states", "code_verifier", "VARCHAR(160) NOT NULL DEFAULT ''"),
+        ],
+    ),
 ]
 
 

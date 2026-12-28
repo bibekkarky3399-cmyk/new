@@ -1,5 +1,6 @@
 from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
+from app.orchestrator.pipeline import WorkflowConfig
 
 
 class WorkflowCreateRequest(BaseModel):
@@ -7,6 +8,7 @@ class WorkflowCreateRequest(BaseModel):
     title: str = ""
     niche: str = "US military history and operations"
     source_idea_id: str = ""
+    config: WorkflowConfig = Field(default_factory=WorkflowConfig)
 
 
 class StageUpdateRequest(BaseModel):

@@ -14,7 +14,7 @@ from app.analytics.schemas import (
 router = APIRouter(prefix='/api/analytics', tags=['analytics-learning'])
 
 METRIC_FIELDS = {
-    'views':'views','impressions':'impressions','impressionClickThroughRate':'ctr',
+    'views':'views','videoThumbnailImpressions':'impressions','videoThumbnailImpressionsClickRate':'ctr',
     'estimatedMinutesWatched':'watch_minutes','averageViewDuration':'average_view_duration',
     'subscribersGained':'subscribers_gained','subscribersLost':'subscribers_lost',
     'likes':'likes','comments':'comments','shares':'shares','estimatedRevenue':'estimated_revenue'
@@ -27,8 +27,24 @@ def _parse_period(start, end):
         return a,b
     except ValueError: raise HTTPException(422,'Use ISO dates; end date must not precede start date and range must be <= 365 days.')
 
-def _dict(x):
-    return {'id':x.id,'video_id':x.video_id,'title':x.title,'published_at':x.published_at,'period_start':x.period_start,'period_end':x.period_end,'views':x.views,'impressions':x.impressions,'ctr':x.ctr,'watch_minutes':x.watch_minutes,'average_view_duration':x.average_view_duration,'subscribers_gained':x.subscribers_gained,'subscribers_lost':x.subscribers_lost,'likes':x.likes,'comments':x.comments,'shares':x.shares,'estimated_revenue':x.estimated_revenue,'traffic_sources':json.loads(x.traffic_sources_json or '{}'),'retention':json.loads(x.retention_json or '{}'),'packaging':json.loads(x.packaging_json or '{}'),'production_minutes':x.production_minutes,'data_source':x.data_source}
+METRICS=('views','impressions','ctr','watch_minutes','average_view_duration','subscribers_gained','subscribers_lost','likes','comments','shares','estimated_revenue')
+
+def measured(x,field):
+    """The recorded value, or None when it was never provided. An older row's zero is ambiguous, so it counts as unknown."""
+    value=getattr(x,field)
+    known=json.loads(x.measured_json) if x.measured_json else None
+    return value if (field in known if known is not None else field=='views' or value) else None
+
+def mark_measured(x,fields):
+    known=json.loads(x.measured_json) if x.measured_json else [f for f in METRICS if measured(x,f) and x.id]
+    x.measured_json=json.dumps(sorted({*known,*fields}))
+
+def total(rows,field):
+    values=[v for x in rows if (v:=measured(x,field)) is not None]
+    return sum(values) if values else None
+
+def video_dict(x):
+    return {'id':x.id,'video_id':x.video_id,'title':x.title,'published_at':x.published_at,'period_start':x.period_start,'period_end':x.period_end,**{f:measured(x,f) for f in METRICS},'traffic_sources':json.loads(x.traffic_sources_json or '{}'),'retention':json.loads(x.retention_json or '{}'),'packaging':json.loads(x.packaging_json or '{}'),'production_minutes':x.production_minutes or None,'data_source':x.data_source}
 
 def _credentials(channel, db):
     from app.publishing.routes import _credentials as get_credentials
@@ -40,10 +56,8 @@ def status(db:Session=Depends(get_db)):
     count=db.query(VideoPerformance).count()
     return {'channel_connected':bool(ch),'channel_id':ch.channel_id if ch else None,'stored_video_periods':count,'data_available':count>0,'note':'Analytics only includes metrics returned by YouTube or explicitly imported by the owner. Unavailable metrics remain unavailable.'}
 
-@router.post('/sync')
-def sync(body:DateRangeRequest, db:Session=Depends(get_db)):
-    payload=body.model_dump()
-    start=payload.get('start_date',''); end=payload.get('end_date','')
+def sync_period(start,end,db):
+    """Fetch measured per-video results. Metrics the API does not return stay unknown."""
     _parse_period(start,end)
     ch=db.query(YouTubeChannel).filter_by(connected=True).first()
     if not ch: raise HTTPException(409,'Connect a YouTube channel before syncing analytics.')
@@ -54,30 +68,42 @@ def sync(body:DateRangeRequest, db:Session=Depends(get_db)):
     except Exception as exc: raise HTTPException(503,'Google Analytics client is unavailable. Install backend requirements.') from exc
     collected={}; errors=[]
     # Metrics are fetched in compatible groups; unsupported metrics are recorded as unavailable.
-    groups=[['views','estimatedMinutesWatched','averageViewDuration','subscribersGained','subscribersLost','likes','comments','shares'],['impressions','impressionClickThroughRate'],['estimatedRevenue']]
+    groups=[['views','estimatedMinutesWatched','averageViewDuration','subscribersGained','subscribersLost','likes','comments','shares'],['videoThumbnailImpressions','videoThumbnailImpressionsClickRate'],['estimatedRevenue']]
     for metrics in groups:
         try:
-            res=api.reports().query(ids='channel==MINE',startDate=start,endDate=end,metrics=','.join(metrics),dimensions='video',sort='-views',maxResults=200).execute()
+            res=api.reports().query(ids='channel==MINE',startDate=start,endDate=end,metrics=','.join(metrics),dimensions='video',sort='-'+metrics[0],maxResults=200).execute()
             headers=[h.get('name') for h in res.get('columnHeaders',[])]
             for raw in res.get('rows',[]):
                 item=dict(zip(headers,raw)); vid=str(item.get('video',''))
-                if not vid: continue
-                target=collected.setdefault(vid,{'video_id':vid})
-                target.update(item)
+                if vid: collected.setdefault(vid,{}).update(item)
         except Exception as exc: errors.append({'metrics':metrics,'reason':str(exc)[:300]})
     if not collected and errors: raise HTTPException(502,'YouTube Analytics returned no video metrics. Check date range, API access and channel activity.')
-    saved=0
+    # A click rate is a fraction in some API versions and a percentage in others; every value at or below 1 means fractions.
+    rates=[float(x['videoThumbnailImpressionsClickRate']) for x in collected.values() if x.get('videoThumbnailImpressionsClickRate') is not None]
+    scale=100 if rates and max(rates)<=1 else 1
+    details={}
+    try:
+        yt=build('youtube','v3',credentials=creds,cache_discovery=False); ids=list(collected)
+        for n in range(0,len(ids),50):
+            for v in yt.videos().list(part='snippet',id=','.join(ids[n:n+50])).execute().get('items',[]): details[v['id']]=v['snippet']
+    except Exception as exc: errors.append({'metrics':['titles'],'reason':str(exc)[:300]})
     for vid,item in collected.items():
         row=db.query(VideoPerformance).filter_by(channel_id=ch.channel_id,video_id=vid,period_start=start,period_end=end).first()
-        if not row: row=VideoPerformance(channel_id=ch.channel_id,video_id=vid,period_start=start,period_end=end); db.add(row)
-        row.title=item.get('videoTitle','')
-        for api_name, field in METRIC_FIELDS.items():
-            if api_name in item:
-                try: setattr(row,field,float(item[api_name]))
-                except (TypeError,ValueError): pass
-        row.data_source='youtube_analytics_api'; row.fetched_at=datetime.now(timezone.utc); saved+=1
+        if not row: row=VideoPerformance(channel_id=ch.channel_id,video_id=vid,period_start=start,period_end=end); db.add(row); db.flush()
+        if vid in details: row.title=details[vid].get('title','')[:500]; row.published_at=details[vid].get('publishedAt','')[:40]
+        got=[]
+        for api_name,field in METRIC_FIELDS.items():
+            if item.get(api_name) is not None:
+                value=float(item[api_name])*(scale if field=='ctr' else 1)
+                setattr(row,field,int(value) if isinstance(getattr(row,field),int) and value.is_integer() else value); got.append(field)
+        mark_measured(row,got)
+        row.data_source='youtube_analytics_api'; row.fetched_at=datetime.now(timezone.utc)
     db.commit()
-    return {'saved_video_periods':saved,'period':{'start':start,'end':end},'source':'YouTube Analytics API','verified_api_data':True,'unavailable_metric_groups':errors,'note':'Metrics not returned by the API are not estimated or filled with invented values. Retention curves, opening-hook performance and satisfaction require additional video-level reports or owner annotations.'}
+    return {'saved_video_periods':len(collected),'period':{'start':start,'end':end},'source':'YouTube Analytics API','verified_api_data':True,'unavailable_metric_groups':errors,'note':'Metrics not returned by the API are shown as unavailable and are never estimated. YouTube data usually lags by two to three days.'}
+
+@router.post('/sync')
+def sync(body:DateRangeRequest, db:Session=Depends(get_db)):
+    return sync_period(body.start_date,body.end_date,db)
 
 @router.post('/import')
 def import_performance(body:PerformanceImportRequest,db:Session=Depends(get_db)):
@@ -87,17 +113,18 @@ def import_performance(body:PerformanceImportRequest,db:Session=Depends(get_db))
     _parse_period(payload['period_start'],payload['period_end'])
     channel_id=str(payload.get('channel_id','manual'))
     row=db.query(VideoPerformance).filter_by(channel_id=channel_id,video_id=payload['video_id'],period_start=payload['period_start'],period_end=payload['period_end']).first()
-    if not row: row=VideoPerformance(channel_id=channel_id,video_id=payload['video_id'],period_start=payload['period_start'],period_end=payload['period_end']); db.add(row)
+    if not row: row=VideoPerformance(channel_id=channel_id,video_id=payload['video_id'],period_start=payload['period_start'],period_end=payload['period_end']); db.add(row); db.flush()
     numeric=['views','impressions','ctr','watch_minutes','average_view_duration','subscribers_gained','subscribers_lost','likes','comments','shares','estimated_revenue','production_minutes']
     for key in numeric:
         if key in payload and payload[key] is not None:
             value=float(payload[key])
             if value<0: raise HTTPException(422,f'{key} cannot be negative.')
             setattr(row,key,int(value) if key in ('views','impressions','subscribers_gained','subscribers_lost','likes','comments','shares') else value)
+    mark_measured(row,[k for k in numeric if k in payload and k in METRICS])
     row.title=str(payload.get('title',row.title))[:500]; row.published_at=str(payload.get('published_at',''))
     row.traffic_sources_json=json.dumps(payload.get('traffic_sources',{})); row.retention_json=json.dumps(payload.get('retention',{})); row.packaging_json=json.dumps(payload.get('packaging',{})); row.data_source='manual_import'
     db.commit(); db.refresh(row)
-    return _dict(row)
+    return video_dict(row)
 
 @router.post('/import/csv')
 def import_csv(body:CsvImportRequest,db:Session=Depends(get_db)):
@@ -117,7 +144,7 @@ def import_csv(body:CsvImportRequest,db:Session=Depends(get_db)):
             _parse_period(p_start,p_end)
             row=db.query(VideoPerformance).filter_by(channel_id=body.channel_id,video_id=vid,period_start=p_start,period_end=p_end).first()
             if not row:
-                row=VideoPerformance(channel_id=body.channel_id,video_id=vid,period_start=p_start,period_end=p_end); db.add(row)
+                row=VideoPerformance(channel_id=body.channel_id,video_id=vid,period_start=p_start,period_end=p_end); db.add(row); db.flush()
             title=(raw.get('title') or raw.get('Video title') or row.title or '').strip()
             row.title=title[:500]
             for k in num_fields:
@@ -126,6 +153,7 @@ def import_csv(body:CsvImportRequest,db:Session=Depends(get_db)):
                     val=float(str(v).replace(',','').strip())
                     if val<0: raise ValueError(f'{k} cannot be negative')
                     setattr(row,k,int(val) if k in ('views','impressions','subscribers_gained','subscribers_lost','likes','comments','shares') else val)
+            mark_measured(row,[k for k in METRICS if str(raw.get(k) or '').strip()!=''])
             row.data_source='csv_import'
             imported+=1
         except Exception as exc:
@@ -138,17 +166,17 @@ def videos(start_date:str|None=None,end_date:str|None=None,db:Session=Depends(ge
     q=db.query(VideoPerformance)
     if start_date: q=q.filter(VideoPerformance.period_start>=start_date)
     if end_date: q=q.filter(VideoPerformance.period_end<=end_date)
-    return [_dict(x) for x in q.order_by(VideoPerformance.views.desc()).all()]
+    return [video_dict(x) for x in q.order_by(VideoPerformance.views.desc()).all()]
 
 @router.get('/overview')
 def overview(db:Session=Depends(get_db)):
     rows=db.query(VideoPerformance).all()
     if not rows: return {'video_count':0,'metrics':{},'comparisons':[],'message':'No analytics data yet. Connect a channel and sync YouTube Analytics, or import historical video metrics.'}
     # Aggregate unique video-period rows; metrics are descriptive, not causal.
-    totals={k:sum(float(getattr(x,k) or 0) for x in rows) for k in ['views','impressions','watch_minutes','subscribers_gained','subscribers_lost','likes','comments','shares','estimated_revenue']}
+    totals={k:total(rows,k) for k in ['views','impressions','watch_minutes','subscribers_gained','subscribers_lost','likes','comments','shares','estimated_revenue']}
     totals['average_view_duration_seconds']=statistics.mean([x.average_view_duration for x in rows if x.average_view_duration>0]) if any(x.average_view_duration>0 for x in rows) else None
-    totals['ctr_mean']=statistics.mean([x.ctr for x in rows if x.impressions>0]) if any(x.impressions>0 for x in rows) else None
-    comparisons=sorted([_dict(x) for x in rows],key=lambda x:x['views'],reverse=True)
+    totals['ctr_mean']=statistics.mean([x.ctr for x in rows if measured(x,'ctr') is not None]) if any(measured(x,'ctr') is not None for x in rows) else None
+    comparisons=sorted([video_dict(x) for x in rows],key=lambda x:x['views'] or 0,reverse=True)
     return {'video_count':len({x.video_id for x in rows}),'period_count':len(rows),'metrics':totals,'comparisons':comparisons,'data_sources':sorted(set(x.data_source for x in rows)),'caveat':'Periods may overlap; aggregate totals across overlapping imports can double-count. Correlation does not establish causation.'}
 
 def _parse_int(value, field: str, default: int = 0) -> int:
@@ -170,7 +198,7 @@ def _run_strategy_analysis(payload: dict, db: Session, persist_memory: bool = Tr
         for x in rows:
             if x.video_id not in latest or x.period_end>latest[x.video_id].period_end: latest[x.video_id]=x
         vals=list(latest.values()); med_views=statistics.median(x.views for x in vals); med_avd=statistics.median([x.average_view_duration for x in vals if x.average_view_duration>0]) if any(x.average_view_duration>0 for x in vals) else 0
-        med_ctr=statistics.median([x.ctr for x in vals if x.impressions>0]) if any(x.impressions>0 for x in vals) else None
+        med_ctr=statistics.median([x.ctr for x in vals if measured(x,'ctr') is not None]) if any(measured(x,'ctr') is not None for x in vals) else None
         above=[x for x in vals if x.views>med_views]; below=[x for x in vals if x.views<med_views]
         findings.append({'type':'observed_pattern','message':f'{len(above)} videos are above the median views ({med_views:.0f}); {len(below)} are below.','confidence':'descriptive','action':'Review topic, audience, traffic mix and packaging for these groups; do not infer a single cause.'})
         if med_ctr is not None: findings.append({'type':'packaging_signal','message':f'Median recorded impressions CTR is {med_ctr:.2f}%.','confidence':'descriptive','action':'Compare titles and thumbnails within similar traffic sources and topic cohorts; avoid universal CTR targets.'})
@@ -178,8 +206,8 @@ def _run_strategy_analysis(payload: dict, db: Session, persist_memory: bool = Tr
         engagement=[]; conversion=[]; efficiency=[]
         for v in vals:
             if v.views>0:
-                engagement.append((v.likes+v.comments+v.shares)/v.views*100)
-                conversion.append(v.subscribers_gained/v.views*100)
+                if all(measured(v,k) is not None for k in ('likes','comments','shares')): engagement.append((v.likes+v.comments+v.shares)/v.views*100)
+                if measured(v,'subscribers_gained') is not None: conversion.append(v.subscribers_gained/v.views*100)
             if v.production_minutes>0:
                 efficiency.append(v.views/(v.production_minutes/60))
         if engagement: findings.append({'type':'viewer_satisfaction_proxy','message':f'Median recorded likes + comments + shares per view is {statistics.median(engagement):.2f}%.','confidence':'descriptive','action':'Treat this as an interaction proxy, not a direct satisfaction measure; read comments and survey/context signals.'})
@@ -196,7 +224,7 @@ def _run_strategy_analysis(payload: dict, db: Session, persist_memory: bool = Tr
             usable={k:ids for k,ids in groups.items() if len(ids)>=2}
             if usable: findings.append({'type':f'annotation_pattern_{key}','message':f'Recorded {key} groups: '+', '.join(f'{k} (n={len(ids)})' for k,ids in usable.items()),'confidence':'descriptive','action':'Compare measured outcomes within comparable groups; annotation counts alone do not establish a successful pattern.'})
         findings.append({'type':'causality_warning','message':'Observational video comparisons cannot prove that title, thumbnail, topic or editing caused performance differences.','confidence':'high','action':'Use controlled, documented experiments and compare similar cohorts.'})
-    report={'distinct_videos':len(distinct),'minimum_video_sample':min_sample,'findings':findings,'recommendations':['Keep the current strategy stable until enough comparable videos are available.','For the next batch, vary one packaging or editorial factor at a time and record the hypothesis before publishing.','Annotate opening-hook type, runtime, topic cluster, thumbnail concept and production hours for each video.'],'strategy_change_authorized':False}
+    report={'distinct_videos':len(distinct),'minimum_video_sample':min_sample,'findings':findings,'recommendations':[f['action'] for f in findings if f['type']!='causality_warning'],'strategy_change_authorized':False}
     if persist_memory:
         for f in findings:
             mem=StrategyMemory(category=f['type'],statement=f['message'],evidence_json=json.dumps({'distinct_videos':len(distinct)}),confidence=0.25 if f['confidence']=='low' else 0.6 if f['confidence']=='descriptive' else 0.9,sample_size=len(distinct),status='provisional' if f['confidence']!='high' else 'guardrail'); db.add(mem)
@@ -225,8 +253,8 @@ def weekly_report(body:WeeklyReportRequest,db:Session=Depends(get_db)):
     for x in allrows:
         if x.video_id not in latest or x.period_end>latest[x.video_id].period_end: latest[x.video_id]=x
     rows=list(latest.values())
-    metrics={'videos':len(rows),'views':sum(x.views for x in rows),'watch_minutes':sum(x.watch_minutes for x in rows),'subscribers_gained':sum(x.subscribers_gained for x in rows),'estimated_revenue':sum(x.estimated_revenue for x in rows),'average_view_duration_seconds':statistics.mean([x.average_view_duration for x in rows if x.average_view_duration>0]) if any(x.average_view_duration>0 for x in rows) else None}
-    best=sorted([{'video_id':x.video_id,'title':x.title,'views':x.views,'ctr':x.ctr,'average_view_duration':x.average_view_duration} for x in rows],key=lambda x:x['views'],reverse=True)[:5]
+    metrics={'videos':len(rows),'views':sum(x.views for x in rows),'watch_minutes':total(rows,'watch_minutes'),'subscribers_gained':total(rows,'subscribers_gained'),'estimated_revenue':total(rows,'estimated_revenue'),'average_view_duration_seconds':statistics.mean([x.average_view_duration for x in rows if x.average_view_duration>0]) if any(x.average_view_duration>0 for x in rows) else None}
+    best=sorted([{'video_id':x.video_id,'title':x.title,'views':x.views,'ctr':measured(x,'ctr'),'average_view_duration':measured(x,'average_view_duration')} for x in rows],key=lambda x:x['views'],reverse=True)[:5]
     report={'period_start':start.isoformat(),'period_end':end.isoformat(),'metrics':metrics,'top_videos':best,'data_quality':'measured' if rows else 'no_data','limitations':['Weekly values depend on synced/imported date ranges.','Viewer satisfaction and retention are not inferred from views alone.','Revenue is included only when returned or imported.']}
     rec=AnalyticsReport(report_type='weekly',period_start=start.isoformat(),period_end=end.isoformat(),title='Weekly channel performance',report_json=json.dumps(report)); db.add(rec); db.commit(); report['report_id']=rec.id
     return report
@@ -234,7 +262,7 @@ def weekly_report(body:WeeklyReportRequest,db:Session=Depends(get_db)):
 @router.post('/reports/next-batch')
 def next_batch(body:StrategyAnalyzeRequest,db:Session=Depends(get_db)):
     analysis=_run_strategy_analysis(body.model_dump(),db,persist_memory=False)
-    report={'based_on_video_count':analysis['distinct_videos'],'recommendations':analysis['recommendations'],'findings':analysis['findings'],'batch_experiment_plan':[{'dimension':'title_thumbnail_packaging','hypothesis':'A clearer, evidence-led promise may improve qualified clicks.','measurement':'Compare impressions CTR within similar traffic-source and topic cohorts.','guardrail':'Do not change title and thumbnail simultaneously if testing causal contribution.'},{'dimension':'opening_hook','hypothesis':'A concise, evidence-backed opening may improve early retention.','measurement':'Compare first 30-second retention where available.','guardrail':'Do not infer hook effectiveness from average view duration alone.'},{'dimension':'production_efficiency','hypothesis':'Reusable templates may reduce production time without lowering quality.','measurement':'Record production minutes and quality review outcomes per video.','guardrail':'Do not optimize speed at the expense of rights, accuracy or viewer value.'}],'strategy_change_authorized':False,'note':'Recommendations are provisional. The engine does not automatically alter channel strategy.'}
+    report={'based_on_video_count':analysis['distinct_videos'],'recommendations':analysis['recommendations'],'findings':analysis['findings'],'strategy_change_authorized':False,'note':'Recommendations are provisional. The engine does not automatically alter channel strategy. Run the Strategy Planner agent for a plan based on measured lessons.'}
     rec=AnalyticsReport(report_type='next_batch',period_start='',period_end='',title='Next-batch strategy recommendations',report_json=json.dumps(report)); db.add(rec); db.commit(); report['report_id']=rec.id
     return report
 
@@ -278,6 +306,6 @@ def sync_video_retention(body:RetentionSyncRequest,db:Session=Depends(get_db)):
         rows=[dict(zip(headers,r)) for r in result.get('rows',[])]
         row=db.query(VideoPerformance).filter_by(channel_id=ch.channel_id,video_id=video_id,period_start=start,period_end=end).first()
         if not row: row=VideoPerformance(channel_id=ch.channel_id,video_id=video_id,period_start=start,period_end=end); db.add(row)
-        row.retention_json=json.dumps({'source':'YouTube Analytics API','rows':rows}); row.data_source='youtube_analytics_api'; db.commit()
+        row.retention_json=json.dumps({'source':'YouTube Analytics API','rows':rows}); row.data_source='youtube_analytics_api'; mark_measured(row,[]); db.commit()
         return {'video_id':video_id,'period_start':start,'period_end':end,'retention':rows,'verified_api_data':True,'note':'Retention curve returned by YouTube Analytics. Compare only videos with similar format and duration.'}
     except Exception as exc: raise HTTPException(502,'Audience-retention report unavailable. YouTube may not expose this report for the selected video/date range.') from exc
