@@ -1,20 +1,12 @@
-$ErrorActionPreference = "Continue"
-$Root = Split-Path -Parent $PSScriptRoot
-$Logs = Join-Path $Root "logs"
-foreach ($Name in @("frontend","backend")) {
-    $PidFile = Join-Path $Logs "$Name.pid"
-    if (Test-Path $PidFile) {
-        $RawPid = (Get-Content $PidFile -Raw).Trim()
-        if ($RawPid -match '^\d+$') {
-            $ProcessId = [int]$RawPid
-            $Process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-            if ($Process) {
-                # Kill entire process tree so cmd.exe/Vite/Node child processes do not linger.
-                & taskkill.exe /PID $ProcessId /T /F 2>&1 | Out-Null
-                Write-Host "Stopped $Name process tree (root PID $ProcessId)"
-            }
-        }
-        Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
-    }
-}
-Write-Host "Shutdown complete."
+# Stops the app that start.ps1 started. Unfinished jobs resume, or are marked for review, at the next start.
+$ErrorActionPreference = "Stop"
+$PidFile = Join-Path (Split-Path -Parent $PSScriptRoot) "logs\backend.pid"
+if (-not (Test-Path $PidFile)) { Write-Host "The app was not started by start.ps1."; exit 0 }
+$Saved = (Get-Content $PidFile -Raw).Trim()
+$Process = if ($Saved -match '^\d+$') { Get-Process -Id ([int]$Saved) -ErrorAction SilentlyContinue }
+# Windows reuses process numbers, so only stop a Python process.
+if ($Process -and $Process.ProcessName -like "python*") {
+    if (Get-Command taskkill.exe -ErrorAction SilentlyContinue) { taskkill.exe /PID $Process.Id /T /F | Out-Null } else { Stop-Process -Id $Process.Id }
+    Write-Host "Stopped."
+} else { Write-Host "The app was not running." }
+Remove-Item $PidFile -Force

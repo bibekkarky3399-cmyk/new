@@ -1,8 +1,11 @@
+# Restores a zip made by backup.ps1. By default it only unpacks and verifies a test copy.
+# With -Apply it replaces the live data. What was there before is moved to backups\before-restore-<time>.
 param(
     [Parameter(Mandatory = $true)]
     [string]$BackupZip,
     [string]$TargetDir = "",
-    [switch]$Force
+    [switch]$Force,
+    [switch]$Apply
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -11,6 +14,10 @@ $Python = Join-Path $Root ".venv\Scripts\python.exe"
 if (-not (Test-Path $BackupZip)) { throw "Backup archive not found: $BackupZip" }
 if (-not (Test-Path $Python)) { throw "Project virtual environment not found. Follow INSTALLATION.md first." }
 
+if ($Apply) {
+    $Running = try { Invoke-RestMethod "http://127.0.0.1:8000/api/health" -TimeoutSec 2 } catch { $null }
+    if ($Running) { throw "Stop the app first: .\scripts\stop.ps1" }
+}
 if (-not $TargetDir) {
     $Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $TargetDir = Join-Path $Root "backups\restored-$Stamp"
@@ -56,4 +63,22 @@ try {
 } finally {
     Remove-Item Env:YTAI_BKP_ZIP, Env:YTAI_RESTORE_DIR -ErrorAction SilentlyContinue
 }
-Write-Host "To activate the restored database, stop the app first and copy youtube_ai_studio.db into database\." -ForegroundColor Yellow
+if (-not $Apply) {
+    Write-Host "This was a test copy. Your live data is unchanged. To replace it, run this script again with -Apply." -ForegroundColor Yellow
+    exit 0
+}
+if (-not (Test-Path (Join-Path $TargetDir "youtube_ai_studio.db"))) { throw "The archive has no database. Nothing was replaced." }
+$Safety = Join-Path $Root "backups\before-restore-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+New-Item -ItemType Directory -Force -Path $Safety | Out-Null
+$DbDir = Join-Path $Root "database"
+Get-ChildItem $DbDir -Filter "youtube_ai_studio.db*" | Move-Item -Destination $Safety
+Copy-Item (Join-Path $TargetDir "youtube_ai_studio.db") $DbDir
+foreach ($Name in @("storage","config",".env")) {
+    $New = Join-Path $TargetDir $Name
+    $Live = Join-Path $Root $Name
+    if (Test-Path $New) {
+        if (Test-Path $Live) { Move-Item $Live (Join-Path $Safety $Name) }
+        Copy-Item $New $Live -Recurse
+    }
+}
+Write-Host "Restored. The previous data is in $Safety" -ForegroundColor Green

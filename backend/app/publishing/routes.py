@@ -96,8 +96,15 @@ def oauth_start(request:Request,db:Session=Depends(get_db)):
     return {'authorization_url':url,'state_expires_in_seconds':600,'scopes':SCOPES}
 
 @router.get('/oauth/callback')
-def oauth_callback(request:Request,state:str,code:str|None=None,error:str|None=None,db:Session=Depends(get_db)):
-    if error: raise HTTPException(400,f'Google authorization failed: {error}')
+def oauth_callback(state:str='',code:str|None=None,error:str|None=None,db:Session=Depends(get_db)):
+    # The browser lands here from Google, so every outcome goes back to the app as a fixed code, never as raw JSON.
+    try: outcome='access_denied' if error else _finish_oauth(state,code,db)
+    except HTTPException as exc:
+        logger.warning('OAuth sign-in failed: %s',exc.detail)
+        outcome={400:'link_expired',404:'no_channel_on_account',503:'client_file_missing'}.get(exc.status_code,'google_error')
+    return RedirectResponse(os.getenv('YTAI_FRONTEND_URL','').rstrip('/')+f'/?youtube={outcome}')
+
+def _finish_oauth(state,code,db):
     st=db.query(OAuthState).filter_by(state=state).first()
     if not st or st.expires_at.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(400,'OAuth state is invalid or expired. Start connection again.')
     verifier=st.code_verifier; db.delete(st); db.commit()
@@ -113,13 +120,17 @@ def oauth_callback(request:Request,state:str,code:str|None=None,error:str|None=N
         logger.warning('OAuth token exchange failed: %s',type(exc).__name__)
         raise HTTPException(502,'Google did not complete the sign-in. Start connection again.') from exc
     creds=flow.credentials; yt=build('youtube','v3',credentials=creds,cache_discovery=False)
-    data=yt.channels().list(part='snippet,statistics',mine=True).execute(); items=data.get('items',[])
-    if not items: raise HTTPException(400,'The authorized Google account has no accessible YouTube channel.')
+    try: data=yt.channels().list(part='snippet,statistics',mine=True).execute()
+    except Exception as exc:
+        logger.warning('Channel lookup failed: %s',type(exc).__name__)
+        raise HTTPException(502,'Google signed you in, but the channel could not be read.') from exc
+    items=data.get('items',[])
+    if not items: raise HTTPException(404,'The authorized Google account has no accessible YouTube channel.')
     ch=items[0]; sn=ch.get('snippet',{}); cid=ch['id']; row=db.query(YouTubeChannel).filter_by(channel_id=cid).first()
     db.query(YouTubeChannel).filter(YouTubeChannel.channel_id!=cid).update({'connected':False})
     if not row: row=YouTubeChannel(channel_id=cid); db.add(row)
     row.title=sn.get('title',''); row.custom_url=sn.get('customUrl',''); row.thumbnail_url=sn.get('thumbnails',{}).get('default',{}).get('url',''); row.token_ciphertext=encrypt(creds.to_json()); row.connected=True; row.token_updated_at=datetime.now(timezone.utc); db.commit()
-    return RedirectResponse(os.getenv('YTAI_FRONTEND_URL','').rstrip('/')+'/?youtube_connected=1')
+    return 'connected'
 
 @router.post('/oauth/disconnect')
 def disconnect(db:Session=Depends(get_db)):

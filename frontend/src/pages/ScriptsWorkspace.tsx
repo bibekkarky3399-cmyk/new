@@ -1,260 +1,73 @@
-import { useEffect, useState } from 'react'
-import { FileText, Plus, Save, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { FileText } from 'lucide-react'
+import type { Go } from '../App'
+import { api } from '../api'
+import { AgentAction, Data, Empty, Feedback, Field, Page, Panel, ProjectPicker, label, num, useAction, useGet, useProject, when } from '../ui'
+import type { Row } from '../ui'
 
-const API = 'http://127.0.0.1:8000'
+const blank = () => ({ title: '', narration: '', visual: '', source_ids: [] as number[] })
 
-type Scene = {
-  id: string
-  title: string
-  asset_id: number | null
-  duration: number
-  narration: string
-  transition: 'cut' | 'fade'
-  approved: boolean
-}
+export default function ScriptsWorkspace({ go }: { go: Go }) {
+  const { id, setId, projects, project, reload, error } = useProject()
+  const versions = useGet<Row[]>(id ? `/api/content/projects/${id}/scripts` : null)
+  const reports = useGet<Row[]>('/api/intelligence/research/reports'), defaults = useGet<Row>('/api/settings/workflow')
+  const [open, setOpen] = useState<number | null>(null)
+  const version = useGet<Row>(open ? `/api/content/scripts/${open}` : null)
+  const [scenes, setScenes] = useState<Row[]>([]), [dirty, setDirty] = useState(false)
+  const [brief, setBrief] = useState({ angle: '', hook: '', report: '', minutes: 5, tone: '', language: '', instructions: '' }), [rewrite, setRewrite] = useState(''), [title, setTitle] = useState('')
+  const act = useAction()
+  const set = (k: string, v: any) => setBrief(b => ({ ...b, [k]: v }))
+  useEffect(() => { if (defaults.data) setBrief(b => ({ ...b, tone: defaults.data!.tone, language: defaults.data!.language })) }, [defaults.data])
+  useEffect(() => { setOpen(null); setScenes([]); setDirty(false) }, [id])
+  useEffect(() => { if (versions.data?.length) setOpen(o => versions.data!.some(v => v.id === o) ? o : versions.data![0].id) }, [versions.data])
+  useEffect(() => { if (version.data) { setScenes(version.data.scenes); setDirty(false) } }, [version.data])
+  const latest = useCallback(async () => { const v = await versions.reload(); if (v?.length) setOpen(v[0].id) }, [versions.reload])
+  const edit = (i: number, k: string, v: any) => { setScenes(s => s.map((x, n) => n === i ? { ...x, [k]: v } : x)); setDirty(true) }
+  const move = (i: number, d: number) => { setScenes(s => { const c = [...s]; [c[i], c[i + d]] = [c[i + d], c[i]]; return c }); setDirty(true) }
+  const m = version.data?.metrics, current = versions.data?.[0]?.id === open
+  const canPick = () => !dirty || confirm('Discard unsaved changes?')
 
-type ProdProject = {
-  id: number
-  title: string
-  format: string
-  duration_type: string
-  script: string
-  timeline: {
-    scenes?: Scene[]
-    script_approved?: boolean
-    subtitles_enabled?: boolean
-    subtitle_style?: 'documentary' | 'clean'
-    narration_path?: string | null
-    narration_approved?: boolean
-    music_path?: string | null
-    music_approved?: boolean
-    music_volume?: number
-    fps?: number
-    crf?: number
-  }
-  status: string
-}
-
-export default function ScriptsWorkspace() {
-  const [projects, setProjects] = useState<ProdProject[]>([])
-  const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [project, setProject] = useState<ProdProject | null>(null)
-  const [scriptText, setScriptText] = useState('')
-  const [scriptApproved, setScriptApproved] = useState(false)
-  const [scenes, setScenes] = useState<Scene[]>([])
-  const [notice, setNotice] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function refresh() {
-    try {
-      const r = await fetch(`${API}/api/production/projects`)
-      if (!r.ok) throw new Error('Could not load projects')
-      const data: ProdProject[] = await r.json()
-      setProjects(data)
-      if (data.length && !selectedId) {
-        selectProject(data[0])
-      } else if (selectedId) {
-        const fresh = data.find(p => p.id === selectedId)
-        if (fresh) selectProject(fresh)
-      }
-    } catch (e: any) {
-      setError(e.message || 'Backend unavailable')
-    }
-  }
-
-  function selectProject(p: ProdProject) {
-    setSelectedId(p.id)
-    setProject(p)
-    setScriptText(p.script || '')
-    setScriptApproved(!!p.timeline?.script_approved)
-    setScenes(p.timeline?.scenes || [])
-    setNotice('')
-    setError('')
-  }
-
-  useEffect(() => {
-    refresh()
-  }, [])
-
-  function addScene() {
-    const nextIdx = scenes.length + 1
-    setScenes(prev => [
-      ...prev,
-      {
-        id: `scene-${Date.now()}-${nextIdx}`,
-        title: `Scene ${nextIdx}`,
-        asset_id: null,
-        duration: 15,
-        narration: '',
-        transition: 'cut',
-        approved: false,
-      },
-    ])
-  }
-
-  function updateScene(idx: number, key: keyof Scene, val: any) {
-    setScenes(prev => prev.map((s, i) => (i === idx ? { ...s, [key]: val } : s)))
-  }
-
-  function removeScene(idx: number) {
-    setScenes(prev => prev.filter((_, i) => i !== idx))
-  }
-
-  async function saveScript() {
-    if (!project) return
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      const body = {
-        ...project.timeline,
-        scenes,
-        script: scriptText,
-        script_approved: scriptApproved,
-        subtitles_enabled: project.timeline?.subtitles_enabled ?? true,
-        subtitle_style: project.timeline?.subtitle_style ?? 'documentary',
-        fps: project.timeline?.fps ?? 30,
-        crf: project.timeline?.crf ?? 23,
-      }
-      const r = await fetch(`${API}/api/production/projects/${project.id}/timeline`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.detail || 'Could not save script')
-      setProject(d)
-      setProjects(prev => prev.map(p => (p.id === d.id ? d : p)))
-      setNotice('Script and scene outline saved to project timeline.')
-    } catch (e: any) {
-      setError(e.message || 'Save failed')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const wordCount = scriptText.trim() ? scriptText.trim().split(/\s+/).length : 0
-  const estMinutes = (wordCount / 145).toFixed(1)
-
-  return (
-    <div className="page-content subpage">
-      <div className="eyebrow"><span className="eyebrow-line" /> EDITORIAL SCRIPT STUDIO</div>
-      <div className="subpage-title">
-        <div className="subpage-icon"><FileText size={23} /></div>
-        <div>
-          <h1>Scripts &amp; scene outline</h1>
-          <p>Draft, review, and approve documentary scripts synced directly with Production timelines.</p>
+  return <Page icon={<FileText size={23} />} title="Scripts" intro="Draft with AI, edit scene by scene, and keep every version.">
+    <Panel>
+      <div className="form"><ProjectPicker value={id} projects={projects} onChange={v => canPick() && setId(v)} />
+        <Field name="Or start a new project"><input value={title} onChange={e => setTitle(e.target.value)} placeholder="Title" /></Field>
+        <button className="secondary-button" disabled={act.busy || !title.trim()} onClick={async () => { const p = await act.run(() => api.post('/api/production/projects', { title })); if (p) { await reload(); setId(p.id); setTitle('') } }}>Create project</button></div>
+      <Feedback act={act} error={error} />
+    </Panel>
+    {project && <>
+      <Panel title="Write with AI" intro="Facts and numbers must come from the linked research. A new draft is saved as a new version.">
+        <div className="form">
+          <Field name="Research"><select value={brief.report} onChange={e => set('report', e.target.value)}><option value="">None (no factual sourcing)</option>{reports.data?.map(r => <option key={r.id} value={r.id}>#{r.id} {r.topic}</option>)}</select></Field>
+          <Field name="Length in minutes"><input type="number" min={0.3} max={60} step={0.5} value={brief.minutes} onChange={e => set('minutes', Number(e.target.value))} /></Field>
+          <Field name="Language"><input value={brief.language} onChange={e => set('language', e.target.value)} /></Field><Field name="Tone"><input value={brief.tone} onChange={e => set('tone', e.target.value)} /></Field>
+          <Field name="Angle"><input value={brief.angle} onChange={e => set('angle', e.target.value)} /></Field><Field name="Opening hook"><input value={brief.hook} onChange={e => set('hook', e.target.value)} /></Field>
+          <Field name="Extra instructions" wide><textarea value={brief.instructions} onChange={e => set('instructions', e.target.value)} /></Field>
         </div>
-      </div>
-
-      {error && <div className="error-banner">{error}</div>}
-      {notice && <div className="success-banner">{notice}</div>}
-
-      <div className="production-grid">
-        <section className="panel">
-          <h3>Projects</h3>
-          <div className="project-picker">
-            {projects.length === 0 ? (
-              <p className="limitation">No production projects yet. Create one or load demo projects in Production.</p>
-            ) : (
-              projects.map(p => (
-                <button
-                  key={p.id}
-                  className={selectedId === p.id ? 'selected' : ''}
-                  onClick={() => selectProject(p)}
-                >
-                  <b>{p.title}</b>
-                  <small>{p.format} · {p.duration_type.replace('_', ' ')} · {p.timeline?.script_approved ? 'script approved' : 'draft'}</small>
-                </button>
-              ))
-            )}
-          </div>
-          {project && (
-            <div className="monet-status">
-              <b>{wordCount} words · ~{estMinutes} min narration</b>
-              <p>Estimated at 145 words/minute documentary pacing. Verify factual claims before approving.</p>
-            </div>
-          )}
-        </section>
-
-        <section className="panel">
-          <div className="panel-heading">
-            <div>
-              <h3>{project ? project.title : 'Select a project'}</h3>
-              <p>Changes persist to the project used by the FFmpeg Production engine.</p>
-            </div>
-            <button className="primary-button" disabled={!project || busy} onClick={saveScript}>
-              <Save size={15} /> {busy ? 'Saving…' : 'Save script'}
-            </button>
-          </div>
-          {project ? (
-            <div className="approved-script-editor">
-              <label>Documentary narration script</label>
-              <textarea
-                rows={10}
-                value={scriptText}
-                onChange={e => {
-                  setScriptText(e.target.value)
-                  setScriptApproved(false)
-                }}
-                placeholder="Write or paste the researched documentary script..."
-              />
-              <label className="script-approval">
-                <input
-                  type="checkbox"
-                  checked={scriptApproved}
-                  onChange={e => setScriptApproved(e.target.checked)}
-                />
-                I have fact-checked and approved this script for production
-              </label>
-            </div>
-          ) : (
-            <p className="limitation">Choose a project from the list to edit its script.</p>
-          )}
-        </section>
-      </div>
-
-      {project && (
-        <section className="panel" style={{ marginTop: 14 }}>
-          <div className="panel-heading">
-            <div>
-              <h3>Scene-by-scene narration outline ({scenes.length})</h3>
-              <p>Each scene narration drives the generated SRT subtitles during rendering.</p>
-            </div>
-            <button className="secondary-button" onClick={addScene} style={{ margin: 0 }}>
-              <Plus size={14} /> Add scene
-            </button>
-          </div>
-          {scenes.length === 0 ? (
-            <p className="limitation">No scenes yet. Click Add scene to plan the visual and narration sequence.</p>
-          ) : (
-            <div className="scene-list">
-              {scenes.map((s, idx) => (
-                <div className="scene-row" key={s.id}>
-                  <div className="scene-number">{String(idx + 1).padStart(2, '0')}</div>
-                  <div className="scene-fields">
-                    <input value={s.title} onChange={e => updateScene(idx, 'title', e.target.value)} placeholder="Scene title" />
-                    <input type="number" min="0.5" max="600" value={s.duration} onChange={e => updateScene(idx, 'duration', Number(e.target.value))} />
-                    <select value={s.transition || 'cut'} onChange={e => updateScene(idx, 'transition', e.target.value)}>
-                      <option value="cut">Cut</option>
-                      <option value="fade">Fade</option>
-                    </select>
-                    <button className="asset-approve" onClick={() => removeScene(idx)} style={{ marginTop: 0 }}>
-                      <Trash2 size={12} /> Remove
-                    </button>
-                    <textarea
-                      value={s.narration || ''}
-                      onChange={e => updateScene(idx, 'narration', e.target.value)}
-                      placeholder="Narration / subtitle cue for this scene"
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-    </div>
-  )
+        <AgentAction agent="scriptwriter" primary disabled={dirty} onDone={latest} input={() => ({ task: 'draft', project_id: id, title: project.title, angle: brief.angle, hook: brief.hook, report_id: brief.report ? Number(brief.report) : null, target_minutes: brief.minutes, language: brief.language, tone: brief.tone, instructions: brief.instructions })}>Draft script</AgentAction>
+      </Panel>
+      <Panel title="Script" intro={m && `${m.scenes} scenes, ${m.words} words, about ${num(m.estimated_seconds / 60)} minutes when spoken`} actions={<>
+        {!!versions.data?.length && <select aria-label="Version" value={open ?? ''} onChange={e => canPick() && setOpen(Number(e.target.value))}>{versions.data.map(v => <option key={v.id} value={v.id}>Version {v.version}: {label(v.source)}, {when(v.created_at)}</option>)}</select>}
+        {!current && open && <button className="secondary-button" onClick={async () => { if (await act.run(() => api.post(`/api/content/scripts/${open}/restore`), 'Restored as a new version.')) latest() }}>Restore this version</button>}
+        <button className="primary-button" disabled={act.busy || !scenes.length || (!dirty && !!open)} onClick={async () => { const v = await act.run(() => api.post(`/api/content/projects/${id}/scripts`, { scenes, note: 'Edited by hand', report_id: version.data?.report_id ?? (brief.report ? Number(brief.report) : null) }), r => `Saved as version ${r.version}.`); if (v) latest() }}>{dirty ? 'Save new version' : 'Saved'}</button></>}>
+        {version.data?.note && <Empty>{version.data.note}</Empty>}
+        {m?.flags.map((f: string) => <Empty key={f}>{f}</Empty>)}
+        {scenes.map((s, i) => <div className="scene-edit" key={i}>
+          <header><b>Scene {i + 1}</b><div className="stage-actions">
+            <button className="secondary-button" disabled={!i} aria-label={`Move scene ${i + 1} up`} onClick={() => move(i, -1)}>Up</button><button className="secondary-button" disabled={i === scenes.length - 1} aria-label={`Move scene ${i + 1} down`} onClick={() => move(i, 1)}>Down</button>
+            <button className="danger-button" onClick={() => { setScenes(scenes.filter((_, n) => n !== i)); setDirty(true) }}>Remove</button></div></header>
+          <div className="form"><Field name="Title"><input value={s.title} onChange={e => edit(i, 'title', e.target.value)} /></Field><Field name="Picture"><input value={s.visual} onChange={e => edit(i, 'visual', e.target.value)} /></Field><Field name="Narration" wide><textarea rows={4} value={s.narration} onChange={e => edit(i, 'narration', e.target.value)} /></Field></div>
+          {current && !dirty && <details><summary>Rewrite this scene with AI</summary><div className="form"><Field name="What should change?" wide><input value={rewrite} onChange={e => setRewrite(e.target.value)} /></Field></div><AgentAction agent="scriptwriter" onDone={latest} input={() => ({ task: 'regenerate_scene', project_id: id, scene_index: i, instructions: rewrite, tone: brief.tone, language: brief.language })}>Rewrite scene {i + 1}</AgentAction></details>}
+        </div>)}
+        {!scenes.length && <Empty>No script yet. Draft one above or write scenes by hand.</Empty>}
+        <button className="secondary-button" onClick={() => { setScenes([...scenes, blank()]); setDirty(true) }}>Add scene</button>
+      </Panel>
+      {current && !dirty && <Panel title="Hook and retention review" intro="A model's editorial judgement. Real retention is only known after publishing.">
+        {version.data?.analysis && Object.keys(version.data.analysis).length > 0 && <Data value={version.data.analysis} />}
+        <AgentAction agent="scriptwriter" onDone={() => version.reload()} input={() => ({ task: 'analyze', project_id: id })}>Review this script</AgentAction>
+      </Panel>}
+      {current && !dirty && <Panel title="Next" intro="Check the facts first. Building a timeline replaces the project's current scenes, and each scene then needs your approval.">
+        <div className="stage-actions"><button className="secondary-button" onClick={() => go('Fact-check')}>Fact-check</button><button className="secondary-button" disabled={act.busy} onClick={async () => { if (confirm('Replace the scenes in this project\'s timeline?') && await act.run(() => api.post(`/api/content/scripts/${open}/timeline`))) go('Production') }}>Build timeline</button></div>
+      </Panel>}
+    </>}
+  </Page>
 }

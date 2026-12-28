@@ -2,39 +2,47 @@ name: YouTube AI Studio CI
 
 on:
   push:
-    branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  backend:
+  windows:
+    name: Windows install, tests, start and restore
     runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install FFmpeg
-        run: choco install ffmpeg -y --no-progress
-      - name: Install backend dependencies
-        run: pip install -r backend/requirements.txt
-      - name: Compile backend
-        run: python -m compileall -q backend/app backend/tests
-      - name: Run pytest
-        env:
-          PYTHONPATH: backend
-        run: python -m pytest backend/tests -v
-
-  frontend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-      - name: Typecheck and build
-        run: npm run build
+      - name: Install FFmpeg
+        run: choco install ffmpeg -y --no-progress
+      - name: Install with the shipped script
+        run: .\scripts\install.ps1
+      - name: Backend tests
+        run: |
+          .\.venv\Scripts\python.exe -m pip install -q -r backend\requirements-dev.txt
+          cd backend
+          ..\.venv\Scripts\python.exe -m pytest -q -n 4
+      - name: Start, check, back up, stop, restore, start again
+        run: |
+          .\scripts\start.ps1 -NoBrowser
+          .\scripts\health_check.ps1
+          .\scripts\backup.ps1
+          .\scripts\stop.ps1
+          $Zip = (Get-ChildItem backups\*.zip | Select-Object -First 1).FullName
+          .\scripts\restore.ps1 -BackupZip $Zip -Apply
+          .\scripts\start.ps1 -NoBrowser
+          .\scripts\health_check.ps1
+          .\scripts\stop.ps1
+      - name: Server log
+        if: failure()
+        run: Get-Content logs\backend.stderr.log -Tail 60 -ErrorAction SilentlyContinue

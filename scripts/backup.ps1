@@ -1,3 +1,4 @@
+# Full backup for disaster recovery: database, media, settings and the encryption key. Works while the app runs.
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -21,14 +22,18 @@ if (Test-Path $Db) {
         Remove-Item Env:YTAI_SRC_DB, Env:YTAI_DST_DB -ErrorAction SilentlyContinue
     }
 }
-$Storage = Join-Path $Root "storage"
-if (Test-Path $Storage) { Copy-Item $Storage (Join-Path $Work "storage") -Recurse -Force }
-foreach ($Name in @(".env","README.md","PROJECT_STATUS.md")) {
+foreach ($Folder in @("storage","config")) {
+    $Path = Join-Path $Root $Folder
+    if (Test-Path $Path) { Copy-Item $Path (Join-Path $Work $Folder) -Recurse -Force }
+}
+foreach ($Name in @(".env")) {
     $Path = Join-Path $Root $Name
     if (Test-Path $Path) { Copy-Item $Path $Work -Force }
 }
 $Zip = Join-Path $BackupDir "YouTubeAIStudio-Backup-$Stamp.zip"
-Compress-Archive -Path (Join-Path $Work "*") -DestinationPath $Zip -CompressionLevel Optimal
+# Python writes the archive: Compress-Archive fails on files over 2 GB and skips hidden files.
+& $Python -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])" ($Zip -replace '\.zip$', '') $Work
+if ($LASTEXITCODE -ne 0) { throw "Writing the archive failed. The copied files are in $Work" }
 Remove-Item $Work -Recurse -Force
 Write-Host "Backup created: $Zip" -ForegroundColor Green
-Write-Warning "The backup may contain OAuth secrets in .env and private media. Store it securely and do not share it."
+Write-Warning "The backup contains your API keys, your YouTube access and private media. Store it securely and do not share it."
