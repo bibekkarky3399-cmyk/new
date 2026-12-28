@@ -191,7 +191,7 @@ def create_upload(body:UploadCreateRequest,db:Session=Depends(get_db)):
 
 def _required_phrase(x): return 'APPROVE PUBLIC UPLOAD' if x.privacy_status=='public' or x.publish_at else 'APPROVE VIDEO UPLOAD'
 
-def _upload_dict(x): return {'id':x.id,'idempotency_key':x.idempotency_key,'channel_id':x.channel_id,'video_path':x.video_path,'title':x.title,'description':x.description,'tags':json.loads(x.tags_json or '[]'),'thumbnail_path':x.thumbnail_path,'playlist_id':x.playlist_id,'approved_by':x.approved_by,'required_phrase':_required_phrase(x),'privacy_status':x.privacy_status,'publish_at':x.publish_at,'approval_status':x.approval_status,'upload_status':x.upload_status,'progress':x.progress,'youtube_video_id':x.youtube_video_id,'error':x.error,'created_at':x.created_at.isoformat() if x.created_at else None}
+def _upload_dict(x): return {'id':x.id,'idempotency_key':x.idempotency_key,'channel_id':x.channel_id,'video_path':x.video_path,'title':x.title,'description':x.description,'tags':json.loads(x.tags_json or '[]'),'thumbnail_path':x.thumbnail_path,'playlist_id':x.playlist_id,'approved_by':x.approved_by,'required_phrase':_required_phrase(x),'privacy_status':x.privacy_status,'publish_at':x.publish_at,'allow_duplicate':x.allow_duplicate,'approval_status':x.approval_status,'upload_status':x.upload_status,'progress':x.progress,'youtube_video_id':x.youtube_video_id,'error':x.error,'created_at':x.created_at.isoformat() if x.created_at else None}
 
 @router.get('/uploads')
 def list_uploads(db:Session=Depends(get_db)): return [_upload_dict(x) for x in db.query(UploadRequest).order_by(UploadRequest.id.desc()).all()]
@@ -417,10 +417,10 @@ def delete_opportunity(opp_id:int,db:Session=Depends(get_db)):
 @router.post('/revenue')
 def add_revenue(body:RevenueCreateRequest,db:Session=Depends(get_db)):
     payload=body.model_dump()
-    x=RevenueRecord(source=payload.get('source','manual'),amount=_to_float(payload.get('amount',0),'amount'),currency=payload.get('currency','USD'),period=payload.get('period',''),video_id=payload.get('video_id',''),campaign=payload.get('campaign',''),evidence=payload.get('evidence','manual'),notes=payload.get('notes',''),channel_id=payload.get('channel_id',''))
+    x=RevenueRecord(platform=body.platform,source=payload.get('source','manual'),amount=_to_float(payload.get('amount',0),'amount'),currency=payload.get('currency','USD'),period=payload.get('period',''),video_id=payload.get('video_id',''),campaign=payload.get('campaign',''),evidence=payload.get('evidence','manual'),notes=payload.get('notes',''),channel_id=payload.get('channel_id',''))
     if x.amount<0: raise HTTPException(422,'Revenue amount cannot be negative.')
     db.add(x); db.commit(); db.refresh(x); return _revenue_dict(x)
-def _revenue_dict(x): return {'id':x.id,'source':x.source,'amount':x.amount,'currency':x.currency,'period':x.period,'video_id':x.video_id,'campaign':x.campaign,'evidence':x.evidence,'notes':x.notes}
+def _revenue_dict(x): return {'id':x.id,'source':x.source,'platform':x.platform,'amount':x.amount,'currency':x.currency,'period':x.period,'video_id':x.video_id,'campaign':x.campaign,'evidence':x.evidence,'notes':x.notes}
 @router.get('/revenue')
 def list_revenue(db:Session=Depends(get_db)): return [_revenue_dict(x) for x in db.query(RevenueRecord).order_by(RevenueRecord.id.desc()).all()]
 

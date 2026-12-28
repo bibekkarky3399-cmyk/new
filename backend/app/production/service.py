@@ -75,16 +75,17 @@ def busy_workflow(db, project_id: int) -> str:
             return row.title
     return ''
 
-def queue_render(db, project: ProductionProject) -> tuple[RenderJob, DurableJob]:
-    if problem := approval_problem(project, db):
+def queue_render(db, project: ProductionProject, options: dict | None = None, version_id: int | None = None) -> tuple[RenderJob, DurableJob]:
+    """Queue the project itself, or one platform version of it. `options` is a snapshot, so later edits cannot change it."""
+    if problem := approval_problem(project, db, Timeline.model_validate(options['timeline']) if options else None):
         raise ValueError(problem)
-    active = db.query(RenderJob).filter(RenderJob.project_id == project.id, RenderJob.status.in_(('queued', 'rendering'))).first()
+    active = db.query(RenderJob).filter(RenderJob.project_id == project.id, RenderJob.version_id == version_id, RenderJob.status.in_(('queued', 'rendering'))).first()
     if active:
         job = db.query(DurableJob).filter(DurableJob.job_type == 'production_render', DurableJob.ref_id == active.id, DurableJob.status.in_(('queued', 'running'))).first()
         if job:
             return active, job
         active.status, active.error = 'failed', 'The background job for this render no longer exists.'
-    render = RenderJob(project_id=project.id)
+    render = RenderJob(project_id=project.id, version_id=version_id, options_json=options or {})
     db.add(render)
     db.commit()
     db.refresh(render)

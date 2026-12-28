@@ -29,6 +29,7 @@ class Timeline(BaseModel):
     subtitles_enabled: bool = True
     burn_subtitles: bool = False
     subtitle_style: Literal['documentary', 'clean'] = 'documentary'
+    fit: Literal['fit', 'fill', 'blur'] = 'fit'  # how media of another shape fills the frame: bars, crop or blurred edges
     fps: int = Field(default=30, ge=12, le=60)
     crf: int = Field(default=20, ge=14, le=35)
 

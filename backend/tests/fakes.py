@@ -45,6 +45,8 @@ def reply_for(schema: dict, material: dict) -> dict:
         return {"scenes": [{"scene_index": s["scene_index"], "asset_id": s["approved_assets"][0]["asset_id"] if s["approved_assets"] else None, "transition": "cut", "editing_note": "Hold on the hull."} for s in scenes]}
     if "concepts" in keys:
         return {"concepts": [{"headline": h, "scene_index": n, "style": s, "reason": "Clear"} for n, (h, s) in enumerate((("Five days", "bold_left"), ("Welded fast", "bottom_bar"), ("Cold cracks", "split")))]}
+    if "scene_indexes" in keys:
+        return {"title": "How yards welded a fleet", "caption": "Welding let shipyards build cargo ships from finished sections.", "hashtags": ["history", "ships"], "scene_indexes": [s["scene_index"] for s in scenes][:2]}
     if "title_options" in keys:
         return {"title_options": ["How yards built Liberty ships", "The welded fleet", "Ships at speed"], "summary": "How wartime shipyards used welding and sections to build cargo ships at speed, and what that speed cost at sea.", "tags": ["liberty ships", "shipbuilding", "history", "welding", "documentary"], "hashtags": ["history"]}
     if "insights" in keys:

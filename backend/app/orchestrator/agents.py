@@ -14,6 +14,7 @@ from app.ai import gateway
 from app.content import footage, scripts
 from app.models.jobs import DurableJob
 from app.core.job_queue import is_retryable, JobCancelled, PermanentError, RetryableError, check_cancelled, current_job, job_log
+from app.core.app_settings import Platform
 from app.core.secrets import redact
 from app.database.session import SessionLocal
 from app.intelligence import engine as intel
@@ -410,7 +411,8 @@ def ideas(run: Run, i: IdeaIn) -> dict:
 
 # ---------- 5. Documentary Scriptwriter ----------
 class ScriptIn(BaseModel):
-    task: Literal["draft", "regenerate_scene", "analyze", "seo", "thumbnails"] = "draft"
+    task: Literal["draft", "regenerate_scene", "analyze", "seo", "thumbnails", "platform"] = "draft"
+    platform: Platform | None = None
     project_id: int
     title: str = Field(default="", max_length=240)
     angle: str = Field(default="", max_length=600)
@@ -455,6 +457,13 @@ class SeoOut(BaseModel):
     summary: str = Field(min_length=80, max_length=1500, description="Description text without links, chapters or hashtags")
     tags: list[str] = Field(min_length=5, max_length=25)
     hashtags: list[str] = Field(max_length=5)
+
+
+class PlatformOut(BaseModel):
+    title: str = Field(min_length=3, max_length=100)
+    caption: str = Field(min_length=20, max_length=4000, description="Text of the post without hashtags, links or credits")
+    hashtags: list[str] = Field(max_length=10)
+    scene_indexes: list[int] = Field(min_length=1, max_length=200, description="Zero-based scenes to keep, in order")
 
 
 class ThumbConcept(BaseModel):
@@ -541,6 +550,8 @@ def script(run: Run, i: ScriptIn) -> dict:
         return out.model_dump()
     timeline = project.timeline_json or {}
     text = " ".join(s["narration"] for s in scenes)
+    if i.task == "platform":
+        return _platform(run, i, project, text)
 
     def seo_check(o: SeoOut) -> list[str]:
         long = [t for t in o.title_options if len(t) > 100]
@@ -559,6 +570,38 @@ def script(run: Run, i: ScriptIn) -> dict:
     db.add(p)
     db.commit()
     return scripts.seo_dict(p)
+
+
+def _platform(run: Run, i: ScriptIn, project: ProductionProject, text: str) -> dict:
+    """Choose the scenes and write the post for one platform, within that platform's limits."""
+    from app.studio import versions
+    if not i.platform:
+        raise PermanentError("Choose a platform.")
+    spec, planned = versions.spec(i.platform), (project.timeline_json or {}).get("scenes", [])
+    if not planned:
+        raise PermanentError("Build the timeline of this project first.")
+    room = spec["caption_chars"] - 12 * min(3, spec["hashtags"]) - len(versions.credit_text(run.db, planned))
+    if room < 40:
+        raise PermanentError(f"The required credits leave no room for a {spec['name']} caption. Use footage with shorter credits, or public-domain footage.")
+
+    def check(o: PlatformOut) -> list[str]:
+        picked, problems = o.scene_indexes, []
+        if picked != sorted(set(picked)) or picked[-1] >= len(planned) or picked[0] < 0:
+            return [f"scene_indexes must be unique, ascending and between 0 and {len(planned) - 1}."]
+        seconds = sum(planned[n]["duration"] for n in picked)
+        if seconds > spec["max_seconds"]:
+            problems.append(f"The chosen scenes last {seconds:.0f} seconds. The limit is {spec['max_seconds']}.")
+        if len(o.caption) > room:
+            problems.append(f"The caption has {len(o.caption)} characters. Use at most {room}.")
+        if bad := ungrounded_numbers(f"{o.title} {o.caption}", text + i.title):
+            problems.append(f"These figures are not in the script: {bad[:5]}.")
+        return problems
+
+    out = run.ask("platform_version", f"Prepare the {spec['name']} version of this video in {i.language}. Keep the scenes that work best on their own there, starting with a strong one, for at most {spec['max_seconds']} seconds in total. "
+                  f"The result must make sense without the rest. Write an accurate title, a caption of at most {room} characters written for this platform rather than copied from another, and at most {spec['hashtags']} hashtags.",
+                  {"platform": spec["name"], "title": i.title, "scenes": [{"scene_index": n, "title": s["title"], "seconds": s["duration"], "narration": s["narration"]} for n, s in enumerate(planned)]}, PlatformOut, "standard", 2000, check)
+    row = run.tools.use("script_workspace", versions.prepare, run.db, project, i.platform, out.title, out.caption, out.hashtags, out.scene_indexes)
+    return versions.view(run.db, row)
 
 
 # ---------- 6. Fact Checker ----------

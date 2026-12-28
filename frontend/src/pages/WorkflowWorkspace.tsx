@@ -24,6 +24,7 @@ export function ConfigFields({ c, set, voices, archives }: { c: Row; set: (k: st
     <Field name="Narration voice"><select value={c.tts_provider} onChange={e => set('tts_provider', e.target.value)}>{voices.map(v => <option key={v.id} value={v.id} disabled={!v.available}>{v.name}{v.available ? '' : ' (not installed)'}</option>)}</select></Field>
     <Field name="Voice name" hint="Leave empty for the default"><input value={c.tts_voice} onChange={e => set('tts_voice', e.target.value)} /></Field>
     <div className="field"><span>Footage archives</span>{archives.map(p => <Check key={p.id} disabled={!p.available} checked={c.footage_providers.includes(p.id)} onChange={v => set('footage_providers', v ? [...c.footage_providers, p.id] : c.footage_providers.filter((x: string) => x !== p.id))}>{p.name}</Check>)}</div>
+    <div className="field"><span>Also prepare versions for</span>{[['youtube_shorts', 'YouTube Shorts'], ['tiktok', 'TikTok'], ['instagram', 'Instagram Reels'], ['facebook', 'Facebook Reels'], ['x', 'X']].map(([k, n]) => <Check key={k} checked={(c.platforms ?? []).includes(k)} onChange={v => set('platforms', v ? [...(c.platforms ?? []), k] : c.platforms.filter((x: string) => x !== k))}>{n}</Check>)}<small>Each one is one more model call and render. You review them under Platforms.</small></div>
     <div className="field"><span>Missing footage</span><Check checked={c.allow_title_cards} onChange={v => set('allow_title_cards', v)}>Use a drawn title card when a scene has no cleared footage</Check></div>
   </div>
 }
@@ -63,7 +64,7 @@ function Detail({ id, go, voices, archives, onChange, onDeleted }: { id: number;
   const act = useAction()
   useEffect(() => { if (!w || !isLive(w)) jobs.reload() }, [w?.run_state])
   if (!w) return <Panel>{error ? <Feedback error={error} /> : <Empty>Loading…</Empty>}</Panel>
-  const update = async (p: Promise<Row>, ok?: string) => { const r = await act.run(() => p, ok); if (r?.stages) setData(r); else reload(); onChange() }
+  const update = async (p: Promise<Row>, ok?: string) => { const r = await act.run(() => p, ok); if (r?.stages) setData(r); else reload(); onChange(); return r }
   const live = isLive(w), next = w.stages.find((s: Row) => !FINISHED.includes(s.status)), waiting = w.stages.some((s: Row) => s.status === 'awaiting_approval')
   const job = jobs.data?.find(j => j.job_type === 'workflow_run' && j.ref_id === id), base = `/api/orchestrator/workflows/${id}`
   const published = w.stages.some((s: Row) => s.id === 'youtube_publishing' && FINISHED.includes(s.status))
@@ -85,23 +86,24 @@ function Detail({ id, go, voices, archives, onChange, onDeleted }: { id: number;
       </div>)}
     </Panel>
     {job && <Panel title="Execution log" intro={`Job #${job.id}, attempt ${job.attempts} of ${job.max_attempts}`}><JobLog key={`${job.id}-${job.status}`} id={job.id} /></Panel>}
-    <Panel title="Workflow options" intro={live ? 'Pause the workflow to change these.' : 'Changes apply to stages that have not run yet.'}>{config ? <><ConfigFields c={config} set={(k, v) => setConfig({ ...config, [k]: v })} voices={voices} archives={archives} /><RunFields c={config} set={(k, v) => setConfig({ ...config, [k]: v })} /><div className="stage-actions"><button className="primary-button" disabled={act.busy || live} onClick={() => { update(api.put(`${base}/config`, config), 'Options saved.'); setConfig(null) }}>Save options</button><button className="secondary-button" onClick={() => setConfig(null)}>Discard</button></div></> : <button className="secondary-button" disabled={live} onClick={() => setConfig(w.config)}>Edit options</button>}{next && <Empty>Next stage: {next.name}.</Empty>}</Panel>
+    <Panel title="Workflow options" intro={live ? 'Pause the workflow to change these.' : 'Changes apply to stages that have not run yet.'}>{config ? <><ConfigFields c={config} set={(k, v) => setConfig({ ...config, [k]: v })} voices={voices} archives={archives} /><RunFields c={config} set={(k, v) => setConfig({ ...config, [k]: v })} /><div className="stage-actions"><button className="primary-button" disabled={act.busy || live} onClick={async () => { if (await update(api.put(`${base}/config`, config), 'Options saved.')) setConfig(null) }}>Save options</button><button className="secondary-button" onClick={() => setConfig(null)}>Discard</button></div></> : <button className="secondary-button" disabled={live} onClick={() => setConfig(w.config)}>Edit options</button>}{next && <Empty>Next stage: {next.name}.</Empty>}</Panel>
   </>
 }
 
 export default function WorkflowWorkspace({ go }: { go: Go }) {
   const list = useGet<Row[]>('/api/orchestrator/workflows', l => l.some(isLive) && 3000), caps = useGet<Row>('/api/production/capabilities'), archives = useGet<Row[]>('/api/content/footage/providers'), defaults = useGet<Row>('/api/settings/workflow'), niche = useGet<Row>('/api/intelligence/niche'), ai = useGet<Row>('/api/ai/status')
-  const [open, set] = useState<number | null>(() => Number(sessionStorage.getItem('ytai.workflow')) || null), [topic, setTopic] = useState(''), [config, setConfig] = useState<Row | null>(null)
+  const [area, setArea] = useState<string | null>(null), [open, set] = useState<number | null>(() => Number(sessionStorage.getItem('ytai.workflow')) || null), [topic, setTopic] = useState(''), [config, setConfig] = useState<Row | null>(null)
   const act = useAction()
   const setOpen = (v: number | null) => { v ? sessionStorage.setItem('ytai.workflow', String(v)) : sessionStorage.removeItem('ytai.workflow'); set(v) }
   useEffect(() => { if (defaults.data) setConfig({ ...defaults.data, source_urls: [], privacy_status: 'private' }) }, [defaults.data])
+  const subject = area ?? niche.data?.name ?? ''
   const voices = caps.data?.tts ?? [], shown = list.data?.find(w => w.id === open)
   return <Page icon={<Activity size={23} />} title="Workflows" intro="Twenty stages from topic to published video. A stage counts as done only when its work really happened.">
     {ai.data && !ai.data.configured && <div className="activity-note"><span>{ai.data.message} <button className="text-button" onClick={() => go('AI providers')}>Set up a model</button></span></div>}
     <Panel title="New workflow">
-      <div className="form"><Field name="Topic" wide><input value={topic} onChange={e => setTopic(e.target.value)} placeholder="What should the video be about?" /></Field></div>
+      <div className="form"><Field name="Topic" wide><input value={topic} onChange={e => setTopic(e.target.value)} placeholder="What should the video be about?" /></Field><Field name="Subject area of the channel" hint="Filled in from the channel profile in Settings" wide><input value={subject} onChange={e => setArea(e.target.value)} placeholder="For example: industrial history" /></Field></div>
       {config && <details><summary>Options</summary><ConfigFields c={config} set={(k, v) => setConfig({ ...config, [k]: v })} voices={voices} archives={archives.data ?? []} /><RunFields c={config} set={(k, v) => setConfig({ ...config, [k]: v })} /></details>}
-      <button className="primary-button" disabled={act.busy || topic.trim().length < 3 || !config || !niche.data} onClick={async () => { const w = await act.run(() => api.post('/api/orchestrator/workflows', { title: topic, niche: niche.data!.name, config: { ...config, topic } }), 'Workflow created. Press Start when you are ready.'); if (w) { setTopic(''); setOpen(w.id); list.reload() } }}>Create workflow</button><Feedback act={act} error={list.error} />
+      <button className="primary-button" disabled={act.busy || topic.trim().length < 3 || !config || subject.trim().length < 2} onClick={async () => { const w = await act.run(() => api.post('/api/orchestrator/workflows', { title: topic, niche: subject, config: { ...config, topic } }), 'Workflow created. Press Start when you are ready.'); if (w) { setTopic(''); setOpen(w.id); list.reload() } }}>Create workflow</button><Feedback act={act} error={list.error} />
     </Panel>
     <Panel title="All workflows">{list.data?.length ? list.data.map(w => <div className="source-row" key={w.id}><div><b>#{w.id} {w.title}</b><small>{w.completed_stages} of {w.total_stages} stages · {when(w.created_at)}</small></div><div className="stage-actions"><Pill status={w.status === 'completed' ? 'completed' : w.run_state} /><button className="secondary-button" onClick={() => setOpen(open === w.id ? null : w.id)}>{open === w.id ? 'Close' : 'Open'}</button></div></div>) : <Empty>No workflows yet.</Empty>}</Panel>
     {shown && <Detail key={shown.id} id={shown.id} go={go} voices={voices} archives={archives.data ?? []} onChange={list.reload} onDeleted={() => { setOpen(null); list.reload() }} />}

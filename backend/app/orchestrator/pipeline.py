@@ -135,7 +135,7 @@ def idea_selection(c: Ctx):
     idea = c.data["idea"]
     project = c.db.get(ProductionProject, c.data.get("project_id") or 0)
     if not project:
-        project = ProductionProject(title=idea["title"], format=c.config.format, duration_type="shorts" if c.config.format == "vertical" else "long_form", timeline_json=Timeline().model_dump())
+        project = ProductionProject(title=idea["title"], format=c.config.format, duration_type="shorts" if c.config.format == "vertical" else "long_form", timeline_json=Timeline(fit="blur" if c.config.format == "vertical" else "fit").model_dump())
         c.db.add(project)
     project.title = idea["title"]
     c.db.commit()
@@ -272,7 +272,7 @@ def video_rendering(c: Ctx):
         raise Blocked("The script changed after production planning. Redo production planning so the video matches it.")
     if problem := engine.approval_problem(project, c.db):
         raise Blocked(f"{problem} Fix or approve it on the Production page, then continue.")
-    c.db.query(RenderJob).filter(RenderJob.project_id == project.id, RenderJob.status.in_(("queued", "rendering"))).update({"status": "failed", "error": "Replaced by a newer render."})
+    c.db.query(RenderJob).filter(RenderJob.project_id == project.id, RenderJob.version_id.is_(None), RenderJob.status.in_(("queued", "rendering"))).update({"status": "failed", "error": "Replaced by a newer render."})
     render = RenderJob(project_id=project.id)
     c.db.add(render)
     c.db.commit()
@@ -309,7 +309,28 @@ def thumbnail_generation(c: Ctx):
 def seo_packaging(c: Ctx):
     out = c.agent("scriptwriter", task="seo", project_id=c.project().id, language=c.config.language)
     c.put(seo_id=out["id"])
-    return str(out["id"]), f"“{out['title']}”, {len(out['tags'])} tags, {len(out['description'])}-character description."
+    made, failed = platform_versions(c)
+    extra = (f" Preparing versions for {', '.join(made)}; review them under Platforms." if made else "") + (f" Not prepared: {'; '.join(failed)}" if failed else "")
+    return str(out["id"]), f"“{out['title']}”, {len(out['tags'])} tags, {len(out['description'])}-character description.{extra}"
+
+
+def platform_versions(c: Ctx) -> tuple[list[str], list[str]]:
+    """Write and queue the extra versions the owner chose. One that fails is reported and does not stop the main video."""
+    from app.studio import versions
+    from app.studio.specs import PLATFORMS
+    made, failed = [], []
+    for platform in c.config.platforms:
+        name = PLATFORMS[platform]["name"]
+        try:
+            out = c.agent("scriptwriter", task="platform", platform=platform, project_id=c.project().id, language=c.config.language)
+            c.db.expire_all()
+            versions.queue(c.db, versions.get(c.db, out["id"]))
+            made.append(name)
+        except (PermanentError, ValueError, HTTPException) as exc:
+            c.db.rollback()
+            failed.append(f"{name} ({getattr(exc, 'detail', None) or exc})")
+            job_log(f"The {name} version was not prepared: {failed[-1]}", "warning")
+    return made, failed
 
 
 def quality_control(c: Ctx):

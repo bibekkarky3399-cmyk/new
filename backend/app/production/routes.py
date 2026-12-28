@@ -7,6 +7,7 @@ from app.core.job_queue import ACTIVE, PermanentError, RetryableError, dispatch,
 from app.database.session import get_db
 from app.models.jobs import DurableJob
 from app.models.production import MediaAsset, ProductionProject, RenderJob
+from app.models.studio import PlatformVersion
 from app.production import engine, images, service, tts
 from app.production.schemas import CLEARED, AssetApprove, AssetCreate, ProjectCreate, ThumbnailRequest, Timeline, TimelineUpdate, TTSRequest
 from app.production.subtitles import build_proportional_srt, whisper_available
@@ -65,6 +66,7 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
     if db.query(RenderJob).filter(RenderJob.project_id == p.id, RenderJob.status.in_(('queued', 'rendering'))).count():
         raise HTTPException(409, 'Cancel the active render before deleting this project.')
     db.query(RenderJob).filter_by(project_id=p.id).delete()
+    db.query(PlatformVersion).filter_by(project_id=p.id, posted_at=None).delete()
     db.delete(p)
     db.commit()
     return {'deleted': True, 'id': project_id, 'note': 'Exported video files were kept on disk.'}
@@ -126,7 +128,12 @@ def retry_render(render_id: int, background: BackgroundTasks, db: Session = Depe
     old = _get(db, RenderJob, render_id, 'Render')
     if old.status not in ('failed', 'cancelled'):
         raise HTTPException(409, 'Only failed or cancelled renders can be retried.')
-    return start_render(old.project_id, background, db)
+    if not old.version_id:
+        return start_render(old.project_id, background, db)
+    from app.studio import versions
+    render, job = versions.queue(db, versions.get(db, old.version_id))
+    dispatch(background, job)
+    return {**service.render_dict(render), 'job_id': job.id}
 
 
 @router.post('/renders/{render_id}/cancel')

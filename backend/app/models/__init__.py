@@ -19,3 +19,5 @@ __all__ += ["JobLog", "AppSetting", "AuditLog"]
 from app.models.ai import AIProvider, AIUsage, AICache, AgentConfig
 from app.models.content import ScriptVersion, ScriptClaim, FootageCandidate, SeoPackage
 __all__ += ["AIProvider", "AIUsage", "AICache", "AgentConfig", "ScriptVersion", "ScriptClaim", "FootageCandidate", "SeoPackage"]
+from app.models.studio import PlatformVersion, PlanEntry
+__all__ += ["PlatformVersion", "PlanEntry"]

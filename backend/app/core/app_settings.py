@@ -37,6 +37,25 @@ class AutomationSettings(BaseModel):
     analytics_sync: bool = False
     analytics_every_hours: int = Field(default=24, ge=6, le=720)
     render_cache_gb: int = Field(default=5, ge=0, le=200)
+    # Starting planned videos uses AI credits, so it is off until the owner turns it on.
+    auto_start_plan: bool = False
+    start_days_before: int = Field(default=3, ge=0, le=60)
+    max_open_workflows: int = Field(default=2, ge=1, le=20)
+    max_starts_per_week: int = Field(default=3, ge=1, le=50)
+
+
+Platform = Literal["youtube", "youtube_shorts", "tiktok", "instagram", "facebook", "x"]
+
+
+class PlatformLimit(BaseModel):
+    max_seconds: int = Field(ge=5, le=43_200)
+    caption_chars: int = Field(ge=50, le=25_000)
+    hashtags: int = Field(ge=0, le=30)
+
+
+class PlatformSettings(BaseModel):
+    """The owner's corrections to the built-in limits, because platforms change them without notice."""
+    limits: dict[Platform, PlatformLimit] = {}
 
 
 class WorkflowDefaults(BaseModel):
@@ -49,9 +68,10 @@ class WorkflowDefaults(BaseModel):
     tts_voice: str = Field(default="", max_length=200)
     footage_providers: list[Literal["wikimedia", "internet_archive", "nasa", "pexels"]] = ["wikimedia", "internet_archive", "nasa"]
     allow_title_cards: bool = True
+    platforms: list[Platform] = Field(default_factory=list, max_length=6)  # extra versions made besides the main video
 
 
-SCHEMAS: dict[str, type[BaseModel]] = {"ai": AISettings, "automation": AutomationSettings, "workflow": WorkflowDefaults}
+SCHEMAS: dict[str, type[BaseModel]] = {"ai": AISettings, "automation": AutomationSettings, "workflow": WorkflowDefaults, "platforms": PlatformSettings}
 
 
 def read(name: str) -> BaseModel:

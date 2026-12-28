@@ -81,6 +81,9 @@ MIGRATIONS: list[tuple[str, str, list]] = [
         "Duplicate-upload guard and per-platform video versions.",
         [
             ("add_column", "youtube_upload_requests", "allow_duplicate", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("add_column", "render_jobs", "version_id", "INTEGER"),
+            ("add_column", "render_jobs", "options_json", "JSON NOT NULL DEFAULT '{}'"),
+            ("add_column", "revenue_records", "platform", "VARCHAR(32) NOT NULL DEFAULT ''"),
         ],
     ),
 ]

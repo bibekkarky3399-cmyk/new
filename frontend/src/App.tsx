@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, BarChart3, Bot, Brain, Clapperboard, Cpu, FileCheck2, FileText, Film, FolderSearch, Home, Lightbulb, Menu, Radio, Server, Settings, Sparkles } from 'lucide-react'
+import { Activity, BarChart3, Bot, Brain, CalendarDays, Clapperboard, Cpu, FileCheck2, FileText, Film, FolderSearch, Home, Lightbulb, Menu, Radio, Server, Settings, Share2, Sparkles } from 'lucide-react'
 import { api } from './api'
 import { Field, Feedback, useAction, useGet } from './ui'
 import type { Row } from './ui'
@@ -12,6 +12,8 @@ import FactCheckWorkspace from './pages/FactCheckWorkspace'
 import FootageWorkspace from './pages/FootageWorkspace'
 import ProductionWorkspace from './pages/ProductionWorkspace'
 import PublishingWorkspace from './pages/PublishingWorkspace'
+import PlatformsWorkspace from './pages/PlatformsWorkspace'
+import PlanWorkspace from './pages/PlanWorkspace'
 import AnalyticsWorkspace from './pages/AnalyticsWorkspace'
 import AgentsWorkspace from './pages/AgentsWorkspace'
 import MemoryWorkspace from './pages/MemoryWorkspace'
@@ -22,6 +24,7 @@ import SettingsWorkspace from './pages/SettingsWorkspace'
 const sections = [
   { name: 'Dashboard', icon: Home, group: 'Control', view: Dashboard },
   { name: 'Workflows', icon: Activity, group: 'Control', view: WorkflowWorkspace },
+  { name: 'Content plan', icon: CalendarDays, group: 'Control', view: PlanWorkspace },
   { name: 'Research', icon: FolderSearch, group: 'Create', view: ResearchWorkspace },
   { name: 'Ideas', icon: Lightbulb, group: 'Create', view: IdeasWorkspace },
   { name: 'Scripts', icon: FileText, group: 'Create', view: ScriptsWorkspace },
@@ -29,6 +32,7 @@ const sections = [
   { name: 'Footage', icon: Film, group: 'Create', view: FootageWorkspace },
   { name: 'Production', icon: Clapperboard, group: 'Create', view: ProductionWorkspace },
   { name: 'Publishing', icon: Radio, group: 'Channel', view: PublishingWorkspace },
+  { name: 'Platforms', icon: Share2, group: 'Channel', view: PlatformsWorkspace },
   { name: 'Analytics', icon: BarChart3, group: 'Channel', view: AnalyticsWorkspace },
   { name: 'Agents', icon: Bot, group: 'Intelligence', view: AgentsWorkspace },
   { name: 'AI providers', icon: Cpu, group: 'Intelligence', view: ProvidersWorkspace },

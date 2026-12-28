@@ -9,6 +9,7 @@ from app.models.analytics import VideoPerformance
 from app.models.jobs import DurableJob
 from app.models.publishing import YouTubeChannel
 from app.production.engine import prune_cache
+from app.studio import plan
 from app.system import backups
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ def tick() -> None:
     if auto.auto_backup and (made := backups.automatic_backup(auto.backup_every_hours, auto.backups_to_keep)):
         logger.info("Automatic backup created: %s", made["name"])
     prune_cache(auto.render_cache_gb * 1_000_000_000)
+    plan.auto_start()
     gateway.prune_cache()
     if auto.analytics_sync:
         with SessionLocal() as db:

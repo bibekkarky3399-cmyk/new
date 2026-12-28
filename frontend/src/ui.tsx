@@ -10,6 +10,7 @@ export type Row = Record<string, any>
 export function useGet<T = any>(path: string | null, poll?: (data: T) => number | false) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState('')
+  const [failures, setFailures] = useState(0) // the same error twice must still schedule another try
   const pollRef = useRef(poll)
   pollRef.current = poll
   const token = useRef(0)
@@ -22,7 +23,7 @@ export function useGet<T = any>(path: string | null, poll?: (data: T) => number 
       if (mine === token.current) { setData(d); setError('') }
       return d
     } catch (e: any) {
-      if (mine === token.current) setError(e.message)
+      if (mine === token.current) { setError(e.message); setFailures(n => n + 1) }
       return null
     }
   }, [path])
@@ -34,7 +35,7 @@ export function useGet<T = any>(path: string | null, poll?: (data: T) => number 
     if (!ms && !error) return
     const t = window.setTimeout(reload, error ? 5000 : ms || 5000)
     return () => window.clearTimeout(t)
-  }, [data, error, reload])
+  }, [data, error, failures, reload])
   return { data, error, reload, setData }
 }
 
@@ -86,7 +87,8 @@ const TONE: Record<string, string> = {
   completed: 'success', approved: 'success', uploaded: 'success', supported: 'success', clear: 'success', enabled: 'success', connected: 'success',
   failed: 'danger', blocked: 'danger', unsupported: 'danger', conflicting: 'danger', unknown: 'danger', disabled: 'pending',
   running: 'active', in_progress: 'active', rendering: 'active', uploading: 'active', cancelling: 'active', pausing: 'active',
-  queued: 'pending', awaiting_approval: 'pending', needs_review: 'pending', partial: 'pending', paused: 'pending', cancelled: 'pending', prepared: 'pending',
+  posted: 'success', needs_review: 'pending', outdated: 'pending', draft: 'pending', planned: 'pending', workflow_deleted: 'pending', idle: 'pending',
+  queued: 'pending', awaiting_approval: 'pending', partial: 'pending', paused: 'pending', cancelled: 'pending', prepared: 'pending',
 }
 export const Pill = ({ status, text }: { status: string; text?: string }) =>
   <span className={`status-pill ${TONE[status] ?? ''}`}>{text ?? (status === 'in_progress' ? 'Running' : status === 'not_started' ? 'Pending' : label(status))}</span>

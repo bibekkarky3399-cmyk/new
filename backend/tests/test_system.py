@@ -1,4 +1,5 @@
 import sqlite3
+import zipfile
 import threading
 import time
 import pytest
@@ -206,3 +207,45 @@ def test_automation_tick_is_safe_to_run(client):
     automation._last_check = automation.datetime.min.replace(tzinfo=automation.timezone.utc)
     automation.tick()
     assert any(b["automatic"] for b in client.get("/api/system/backups").json())
+
+
+def test_full_backup_and_restore_follow_moved_folders(client, tmp_path):
+    from app.config import settings
+    from app.database.session import engine as live
+    from app.system import full_backup
+    client.post("/api/projects", json={"title": "Before"})
+    (settings.storage_path / "cache").mkdir(exist_ok=True)
+    (settings.storage_path / "cache" / "seg.mp4").write_bytes(b"x")
+    (settings.storage_path / "exports" / "half.part.mp4").write_bytes(b"x")
+    keep = settings.storage_path / "media" / "keep.txt"
+    keep.write_text("mine")
+    settings.config_path.mkdir(exist_ok=True)
+    env = tmp_path / ".env"
+    env.write_text("BRAVE_SEARCH_API_KEY=old\nSTORAGE_DIR=D:/old\n")
+    archive, _ = full_backup.create(env)
+    with zipfile.ZipFile(archive) as z:
+        names = set(z.namelist())
+    assert {"youtube_ai_studio.db", "storage/media/keep.txt", ".env"} <= names and not any("cache/" in n or ".part." in n for n in names)
+    assert not list(settings.backup_path.glob("*.partial"))
+    client.post("/api/projects", json={"title": "After"})
+    keep.write_text("changed")
+    env.write_text("BRAVE_SEARCH_API_KEY=new\nSTORAGE_DIR=E:/moved\n")
+    out = tmp_path / "unpacked"
+    full_backup.unpack(archive, out)
+    live.dispose()
+    safety = full_backup.apply(out, env)
+    assert [p["title"] for p in client.get("/api/projects").json()] == ["Before"]
+    assert keep.read_text() == "mine" and (safety / "storage" / "media" / "keep.txt").read_text() == "changed"
+    assert env.read_text() == "BRAVE_SEARCH_API_KEY=old\nSTORAGE_DIR=E:/moved\n"
+    # A failure half-way puts everything back.
+    live.dispose()
+    client.post("/api/projects", json={"title": "Newest"})
+    live.dispose()
+    (out / ".env").unlink()
+    (out / ".env").mkdir()
+    keep.write_text("latest")
+    time.sleep(1.1)  # the safety folder is named by the second
+    with pytest.raises(OSError):
+        full_backup.apply(out, env)
+    assert {p["title"] for p in client.get("/api/projects").json()} == {"Before", "Newest"} and keep.read_text() == "latest" and "old" in env.read_text()
+    keep.unlink()

@@ -132,9 +132,9 @@ def run_ffmpeg(args: list[str], cwd: Path | None = None, total: float = 0, on_pr
     return log
 
 
-def approval_problem(project: ProductionProject, db) -> str:
+def approval_problem(project: ProductionProject, db, t: Timeline | None = None) -> str:
     """First reason this project may not be rendered, or an empty string."""
-    t = Timeline.model_validate(project.timeline_json or {})
+    t = t or Timeline.model_validate(project.timeline_json or {})
     if not t.scenes:
         return 'Add at least one scene before rendering.'
     if not t.script_approved:
@@ -200,17 +200,28 @@ def release_problem(video: str | Path, db) -> str:
     return ''
 
 
+def _shape_differs(src: Path, size: tuple[int, int]) -> bool:
+    from PIL import Image
+    with Image.open(src) as im:
+        return (im.width > im.height) != (size[0] > size[1])
+
+
 def _segment(asset: MediaAsset, scene, size: tuple[int, int], t: Timeline, total: float, done: float, report) -> Path:
     """Render one scene, reusing an identical earlier result so a resumed render skips finished work."""
     src = storage_path(asset.path)
     stat = src.stat()
-    key = hashlib.sha256(json.dumps([str(src), stat.st_size, stat.st_mtime_ns, size, scene.duration, scene.transition, t.fps, t.crf, video_encoder(), 2]).encode()).hexdigest()[:32]
+    key = hashlib.sha256(json.dumps([str(src), stat.st_size, stat.st_mtime_ns, size, scene.duration, scene.transition, t.fps, t.crf, video_encoder(), t.fit, 3]).encode()).hexdigest()[:32]
     out = CACHE / f'{key}.mp4'
     if out.is_file():
         out.touch()
         return out
     w, h = size
-    if asset.media_type == 'image':
+    # The same picture, blurred, fills the edges. Blurring a small copy is much faster and looks the same.
+    blur = (f'split[a][b];[a]scale={w // 8}:{h // 8}:force_original_aspect_ratio=increase,crop={w // 8}:{h // 8},boxblur=6:2,scale={w}:{h},eq=brightness=-0.12[bg];'
+            f'[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps={t.fps}')
+    if asset.media_type == 'image' and t.fit == 'blur' and _shape_differs(src, size):
+        source, vf = ['-loop', '1', '-framerate', str(t.fps), '-i', str(src)], blur
+    elif asset.media_type == 'image':
         frames = max(1, round(scene.duration * t.fps))
         source = ['-loop', '1', '-framerate', str(t.fps), '-i', str(src)]
         # Oversample before zooming, otherwise zoompan visibly jitters.
@@ -218,7 +229,8 @@ def _segment(asset: MediaAsset, scene, size: tuple[int, int], t: Timeline, total
               f"zoompan=z='1+0.06*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps={t.fps}")
     else:
         source = ['-stream_loop', '-1', '-i', str(src)]
-        vf = f'scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,fps={t.fps}'
+        vf = {'fit': f'scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,fps={t.fps}',
+              'fill': f'scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={t.fps}', 'blur': blur}[t.fit]
     vf += ',setsar=1,format=yuv420p'
     if scene.transition == 'fade':
         fade = min(0.5, scene.duration / 4)
@@ -233,9 +245,23 @@ def _segment(asset: MediaAsset, scene, size: tuple[int, int], t: Timeline, total
     return out
 
 
-def _mix_audio(t: Timeline, total: float, inputs: list[str], first: int) -> tuple[list[str], str]:
+def _mix_audio(t: Timeline, total: float, inputs: list[str], first: int, cuts: list | None = None) -> tuple[list[str], str]:
+    """`cuts` lists (start, length) of the narration to use when only some scenes are rendered."""
     parts, labels = [], []
-    if t.narration_path:
+    if t.narration_path and cuts:
+        path, stereo = storage_path(t.narration_path), 'aformat=sample_rates=48000:channel_layouts=stereo'
+        spoken = duration_of(path) or 0
+        for n, (start, length) in enumerate(cuts):
+            if start < spoken - 0.05:
+                inputs += ['-ss', f'{start}', '-t', f'{length}', '-i', str(path)]
+                parts.append(f'[{first}:a]{stereo},apad,atrim=0:{length},asetpts=N/SR/TB[n{n}]')
+                first += 1
+            else:
+                parts.append(f'anullsrc=r=48000:cl=stereo,atrim=0:{length},{stereo}[n{n}]')
+        parts.append(''.join(f'[n{n}]' for n in range(len(cuts))) + f'concat=n={len(cuts)}:v=0:a=1,apad[n]')
+        labels.append('[n]')
+        first -= 1  # the music input index below counts one narration label
+    elif t.narration_path:
         inputs += ['-i', str(storage_path(t.narration_path))]
         parts.append(f'[{first}:a]aresample=48000,apad[n]')
         labels.append('[n]')
@@ -317,12 +343,14 @@ def _render(render_job_id: int) -> dict:
             raise PermanentError('The render or its project no longer exists.')
         if job.status == 'completed':
             return {'render_job_id': job.id, 'output_path': job.output_path}
-        if problem := approval_problem(project, db):
+        options = dict(job.options_json or {})
+        t = Timeline.model_validate(options.get('timeline') or project.timeline_json or {})
+        fmt, cuts = options.get('format') or project.format, options.get('narration_cuts')
+        if problem := approval_problem(project, db, t):
             raise PermanentError(problem)
-        t = Timeline.model_validate(project.timeline_json or {})
         assets = {s.asset_id: db.get(MediaAsset, s.asset_id) for s in t.scenes}
         db.expunge_all()
-    size = FORMATS[project.format]
+    size = FORMATS[fmt]
     total = sum(s.duration for s in t.scenes)
     free = shutil.disk_usage(EXPORTS).free
     if free < 500_000_000 + total * 2_000_000:
@@ -342,33 +370,44 @@ def _render(render_job_id: int) -> dict:
     segments, done = [], 0.0
     for i, scene in enumerate(t.scenes, 1):
         check_cancelled()
-        segments.append(_segment(assets[scene.asset_id], scene, size, t, total, done, lambda f: report(f * 0.75)))
+        media, card = assets[scene.asset_id], None
+        if fmt != project.format and Path(media.path).name.startswith('card_'):
+            from app.production.images import make_title_card
+            card = make_title_card(scene.title, '', fmt, i)  # a cropped title card would lose its text
+            media = MediaAsset(path=str(card), media_type='image')
+        try:
+            segments.append(_segment(media, scene, size, t, total, done, lambda f: report(f * 0.75)))
+        finally:
+            if card:
+                card.unlink(missing_ok=True)
         done += scene.duration
         job_log(f'Scene {i}/{len(t.scenes)} ready.')
 
     safe = re.sub(r'[^\w\-]+', '_', project.title.replace('—', ' '), flags=re.ASCII).strip('_')[:80] or 'video'
-    output = EXPORTS / f'{safe}_{project.format}_{datetime.now():%Y%m%d-%H%M%S}_{render_job_id}.mp4'
+    output = EXPORTS / f'{safe}_{options.get("tag") or fmt}_{datetime.now():%Y%m%d-%H%M%S}_{render_job_id}.mp4'
     partial = output.with_suffix('.part.mp4')
     try:
         with tempfile.TemporaryDirectory(dir=CACHE) as raw:
             work = Path(raw)
             (work / 'list.txt').write_text(''.join(f"file '{p.as_posix()}'\n" for p in segments), encoding='utf-8')
-            srt = build_proportional_srt([s.model_dump() for s in t.scenes]) if t.subtitles_enabled else ''
+            tall = size[1] > size[0]
+            style = SUBTITLE_STYLES[t.subtitle_style] + (',FontSize=10,MarginV=64' if tall else '')  # clear of the buttons apps draw at the bottom
+            srt = build_proportional_srt([s.model_dump() for s in t.scenes], 26 if tall else 42) if t.subtitles_enabled else ''
             inputs = ['-f', 'concat', '-safe', '0', '-i', 'list.txt']
             soft = bool(srt) and not t.burn_subtitles
             if srt:
                 (work / 'subs.srt').write_text(srt, encoding='utf-8')
             if soft:
                 inputs += ['-i', 'subs.srt']
-            audio, graph = _mix_audio(t, total, inputs, 2 if soft else 1)
+            audio, graph = _mix_audio(t, total, inputs, 2 if soft else 1, cuts)
             args = [*inputs, *(['-filter_complex', graph] if graph else []), '-map', '0:v']
             args += ['-map', audio[0], '-c:a', 'aac', '-b:a', '192k'] if audio else []
             args += ['-map', '1:s', '-c:s', 'mov_text', '-metadata:s:s:0', 'language=eng'] if soft else []
             # Running inside the work folder avoids escaping Windows drive letters in the filter string.
-            args += ['-vf', f"subtitles=subs.srt:force_style='{SUBTITLE_STYLES[t.subtitle_style]}'", *_encode_args(t.crf)] if srt and t.burn_subtitles else ['-c:v', 'copy']
+            args += ['-vf', f"subtitles=subs.srt:force_style='{style}'", *_encode_args(t.crf)] if srt and t.burn_subtitles else ['-c:v', 'copy']
             run_ffmpeg([*args, '-t', f'{total}', '-movflags', '+faststart', str(partial)], cwd=work, total=total, on_progress=lambda f: report(0.75 + f * 0.24))
         validation = validate_output(partial, size, total, bool(audio), soft)
-        narration = duration_of(storage_path(t.narration_path)) if t.narration_path else None
+        narration = duration_of(storage_path(t.narration_path)) if t.narration_path and not cuts else None
         validation['warnings'] = [f'Narration is {narration:.1f}s but the timeline is {total:.1f}s, so the end was cut.'] if narration and narration > total + 0.5 else []
         if not validation['passed']:
             raise PermanentError('The rendered file failed validation: ' + ' '.join(validation['problems'] or ['no video stream']))

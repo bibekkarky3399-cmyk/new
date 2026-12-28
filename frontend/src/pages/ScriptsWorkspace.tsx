@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { FileText } from 'lucide-react'
 import type { Go } from '../App'
 import { api } from '../api'
@@ -20,8 +20,16 @@ export default function ScriptsWorkspace({ go }: { go: Go }) {
   useEffect(() => { if (defaults.data) setBrief(b => ({ ...b, tone: defaults.data!.tone, language: defaults.data!.language })) }, [defaults.data])
   useEffect(() => { setOpen(null); setScenes([]); setDirty(false) }, [id])
   useEffect(() => { if (versions.data?.length) setOpen(o => versions.data!.some(v => v.id === o) ? o : versions.data![0].id) }, [versions.data])
-  useEffect(() => { if (version.data) { setScenes(version.data.scenes); setDirty(false) } }, [version.data])
-  const latest = useCallback(async () => { const v = await versions.reload(); if (v?.length) setOpen(v[0].id) }, [versions.reload])
+  const editing = useRef(false)
+  editing.current = dirty
+  useEffect(() => { if (version.data) { setScenes(version.data.scenes); setDirty(false); set('report', String(version.data.report_id ?? '')) } }, [version.data])
+  // A draft that finishes while you are editing is saved, but it must not replace what you are typing.
+  const latest = useCallback(async () => {
+    const v = await versions.reload()
+    if (editing.current) act.setNotice('A new version was saved. Save or discard your edits, then choose it in the version list.')
+    else if (v?.length) setOpen(v[0].id)
+  }, [versions.reload])
+  const relinked = !!version.data && !!brief.report && brief.report !== String(version.data.report_id ?? '')
   const edit = (i: number, k: string, v: any) => { setScenes(s => s.map((x, n) => n === i ? { ...x, [k]: v } : x)); setDirty(true) }
   const move = (i: number, d: number) => { setScenes(s => { const c = [...s]; [c[i], c[i + d]] = [c[i + d], c[i]]; return c }); setDirty(true) }
   const m = version.data?.metrics, current = versions.data?.[0]?.id === open
@@ -48,7 +56,7 @@ export default function ScriptsWorkspace({ go }: { go: Go }) {
       <Panel title="Script" intro={m && `${m.scenes} scenes, ${m.words} words, about ${num(m.estimated_seconds / 60)} minutes when spoken`} actions={<>
         {!!versions.data?.length && <select aria-label="Version" value={open ?? ''} onChange={e => canPick() && setOpen(Number(e.target.value))}>{versions.data.map(v => <option key={v.id} value={v.id}>Version {v.version}: {label(v.source)}, {when(v.created_at)}</option>)}</select>}
         {!current && open && <button className="secondary-button" onClick={async () => { if (await act.run(() => api.post(`/api/content/scripts/${open}/restore`), 'Restored as a new version.')) latest() }}>Restore this version</button>}
-        <button className="primary-button" disabled={act.busy || !scenes.length || (!dirty && !!open)} onClick={async () => { const v = await act.run(() => api.post(`/api/content/projects/${id}/scripts`, { scenes, note: 'Edited by hand', report_id: version.data?.report_id ?? (brief.report ? Number(brief.report) : null) }), r => `Saved as version ${r.version}.`); if (v) latest() }}>{dirty ? 'Save new version' : 'Saved'}</button></>}>
+        <button className="primary-button" disabled={act.busy || !scenes.length || (!dirty && !relinked && !!open)} onClick={async () => { const v = await act.run(() => api.post(`/api/content/projects/${id}/scripts`, { scenes, note: 'Edited by hand', report_id: brief.report ? Number(brief.report) : null }), r => `Saved as version ${r.version}.`); if (v) { editing.current = false; setDirty(false); latest() } }}>{dirty || relinked ? 'Save new version' : 'Saved'}</button></>}>
         {version.data?.note && <Empty>{version.data.note}</Empty>}
         {m?.flags.map((f: string) => <Empty key={f}>{f}</Empty>)}
         {scenes.map((s, i) => <div className="scene-edit" key={i}>

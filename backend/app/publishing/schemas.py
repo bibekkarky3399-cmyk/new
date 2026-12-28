@@ -66,6 +66,7 @@ class OpportunityCreateRequest(BaseModel):
 
 class RevenueCreateRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
+    platform: Literal["", "youtube", "youtube_shorts", "tiktok", "instagram", "facebook", "x"] = ""
     source: str = "manual"
     amount: float = 0.0
     currency: str = "USD"

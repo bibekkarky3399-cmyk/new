@@ -85,6 +85,7 @@ class RevenueRecord(Base):
     id: Mapped[int]=mapped_column(Integer,primary_key=True)
     channel_id: Mapped[str]=mapped_column(String(128),default='')
     source: Mapped[str]=mapped_column(String(32),default='youtube_ads')
+    platform: Mapped[str]=mapped_column(String(32),default='')
     amount: Mapped[float]=mapped_column(Float)
     currency: Mapped[str]=mapped_column(String(8),default='USD')
     period: Mapped[str]=mapped_column(String(32),default='')

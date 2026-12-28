@@ -38,5 +38,7 @@ class RenderJob(Base):
     output_path: Mapped[str] = mapped_column(Text, default='')
     error: Mapped[str] = mapped_column(Text, default='')
     validation_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # set when this renders a platform version
+    options_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
