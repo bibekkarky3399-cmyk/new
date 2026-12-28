@@ -66,6 +66,15 @@ def save_upload(stream, filename: str) -> tuple[Path, str]:
         raise
     return target, kind
 
+def busy_workflow(db, project_id: int) -> str:
+    """Title of the running workflow that owns this project, or an empty string."""
+    from app.models.orchestration import WorkflowProject
+    for job in db.query(DurableJob).filter(DurableJob.job_type == 'workflow_run', DurableJob.status.in_(('queued', 'running'))):
+        row = db.get(WorkflowProject, job.ref_id or 0)
+        if row and (row.context_json or {}).get('project_id') == project_id:
+            return row.title
+    return ''
+
 def queue_render(db, project: ProductionProject) -> tuple[RenderJob, DurableJob]:
     if problem := approval_problem(project, db):
         raise ValueError(problem)

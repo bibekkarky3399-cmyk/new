@@ -207,6 +207,10 @@ def _classify(exc: Exception) -> tuple[bool, float | None]:
     return not isinstance(exc, (PermanentError, ValueError, KeyError, TypeError, FileNotFoundError, HTTPException)), None
 
 
+def is_retryable(exc: Exception) -> bool:
+    return _classify(exc)[0]
+
+
 def _heartbeat(job_id: int, stop: threading.Event) -> None:
     while not stop.wait(10):
         try:

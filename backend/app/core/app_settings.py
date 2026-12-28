@@ -2,6 +2,7 @@
 from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 import logging
+from app.config import settings
 from app.database.session import SessionLocal
 from app.models.system import AppSetting
 
@@ -19,6 +20,7 @@ class AISettings(BaseModel):
     max_tokens_per_day: int = Field(default=2_000_000, ge=0)
     max_cost_usd_per_day: float = Field(default=2.0, ge=0)
     max_cost_usd_per_month: float = Field(default=20.0, ge=0)
+    allow_unpriced_models: bool = False  # without a price the dollar limits cannot work
     max_output_tokens: int = Field(default=8000, ge=256, le=64_000)
     max_calls_per_workflow: int = Field(default=150, ge=1, le=5000)
     cache_days: int = Field(default=7, ge=0, le=365)
@@ -43,7 +45,7 @@ class WorkflowDefaults(BaseModel):
     target_minutes: float = Field(default=8, ge=0.3, le=60)
     language: str = Field(default="English", max_length=60)
     tone: str = Field(default="Restrained, evidence-led documentary narration", max_length=300)
-    tts_provider: str = Field(default="edge_tts", max_length=40)
+    tts_provider: str = Field(default_factory=lambda: settings.tts_provider or "edge_tts", max_length=40)
     tts_voice: str = Field(default="", max_length=200)
     footage_providers: list[Literal["wikimedia", "internet_archive", "nasa", "pexels"]] = ["wikimedia", "internet_archive", "nasa"]
     allow_title_cards: bool = True

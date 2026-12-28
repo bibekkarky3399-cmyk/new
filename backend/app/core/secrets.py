@@ -15,7 +15,7 @@ _PATTERNS = [
     re.compile(r"AIza[A-Za-z0-9_\-]{20,}"),
     re.compile(r"ya29\.[A-Za-z0-9_\-.]+"),
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9_\-.=]{8,}"),
-    re.compile(r"(?i)((?:api[_-]?key|access_token|refresh_token|client_secret|code|key|token)[\"']?\s*[=:]\s*[\"']?)[A-Za-z0-9_\-./]{8,}"),
+    re.compile(r"(?i)((?:api[_-]?key|access_token|refresh_token|client_secret|code|state|key|token)[\"']?\s*[=:]\s*[\"']?)[A-Za-z0-9_\-./%]{8,}"),
 ]
 
 
@@ -75,6 +75,14 @@ def redact(text: str) -> str:
     for pattern in _PATTERNS:
         text = pattern.sub(lambda m: (m.group(1) if m.groups() else "") + "[redacted]", text)
     return text
+
+
+class RedactingArgsFilter(logging.Filter):
+    """For loggers whose formatter needs its arguments, such as uvicorn's access log with full request URLs."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact(a) if isinstance(a, str) else a for a in record.args)
+        return True
 
 
 class RedactingFilter(logging.Filter):

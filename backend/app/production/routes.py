@@ -73,6 +73,8 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
 @router.put('/projects/{project_id}/timeline')
 def save_timeline(project_id: int, body: TimelineUpdate, db: Session = Depends(get_db)):
     p = _get(db, ProductionProject, project_id, 'Project')
+    if title := service.busy_workflow(db, project_id):
+        raise HTTPException(409, f'The workflow “{title}” is working on this project. Pause it before editing.')
     data = body.model_dump(exclude={'script'})
     for path in filter(None, (body.narration_path, body.music_path)):
         try:

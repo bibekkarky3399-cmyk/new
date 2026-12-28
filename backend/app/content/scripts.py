@@ -85,7 +85,9 @@ def build_timeline(db: Session, v: ScriptVersion, approved: bool, plan: dict[int
             card = make_title_card(s["title"], "", project.format, i)
             asset = register_asset(db, f"Title card: {s['title']}", card, "image", "permission_granted", "Original graphic drawn by this application. No third-party material.", "", "", True)
         scenes.append({"id": f"scene-{i + 1}", "title": s["title"], "asset_id": asset.id, "duration": min(600, spoken_seconds(s["narration"]) + 0.6), "narration": s["narration"], "transition": item.get("transition", "fade"), "approved": approved, "visual": s["visual"]})
-    project.timeline_json = Timeline(scenes=scenes, script_approved=approved).model_dump()
+    # Music, subtitle and quality choices belong to the project; only narration is tied to the old scenes.
+    kept = Timeline.model_validate(project.timeline_json or {}).model_dump(exclude={"scenes", "script_approved", "narration_path", "narration_approved"})
+    project.timeline_json = Timeline(**kept, scenes=scenes, script_approved=approved).model_dump()
     project.script = "\n\n".join(s["narration"] for s in v.scenes_json)
     db.commit()
     return project

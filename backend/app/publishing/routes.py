@@ -52,10 +52,24 @@ def _credentials(channel, db):
         channel.token_ciphertext=encrypt(creds.to_json()); channel.token_updated_at=datetime.now(timezone.utc); db.commit()
     return creds
 
+def _inside_storage(raw,name):
+    from app.production.engine import storage_path
+    try: return storage_path(raw)
+    except ValueError as exc: raise HTTPException(400,f'{name}: {exc}') from exc
+
+def _future(publish_at):
+    try: dt=datetime.fromisoformat(publish_at.replace('Z','+00:00'))
+    except ValueError: return False
+    return dt.tzinfo is not None and dt>datetime.now(timezone.utc)
+
+def _refuse_duplicate(db,digest,channel_id,own_id,allowed):
+    """The same file on the same channel is almost always a mistake, and a second public copy cannot be undone quietly."""
+    if allowed: return
+    other=db.query(UploadRequest).filter(UploadRequest.file_sha256==digest,UploadRequest.channel_id==channel_id,UploadRequest.id!=(own_id or 0),UploadRequest.upload_status.in_(('uploading','uploaded','unknown'))).first()
+    if other: raise HTTPException(409,f'This exact video is already {other.upload_status} as upload #{other.id}. Tick “Allow a second copy” when you prepare the upload if you really want another one.')
+
 def _file_hash(path):
-    p=Path(path).expanduser().resolve()
-    if not p.is_relative_to(settings.storage_path): raise HTTPException(400,'Upload media must be inside the application storage directory.')
-    if not p.is_file(): raise HTTPException(400,'Video file does not exist.')
+    p=_inside_storage(path,'Video')
     if p.suffix.lower()!='.mp4': raise HTTPException(400,'Only MP4 files can be uploaded by this workflow.')
     ffprobe=shutil.which('ffprobe')
     if not ffprobe: raise HTTPException(503,'FFprobe is required to validate an MP4 before upload.')
@@ -162,20 +176,16 @@ def create_upload(body:UploadCreateRequest,db:Session=Depends(get_db)):
     if privacy not in ('private','unlisted','public'): raise HTTPException(422,'privacy_status must be private, unlisted or public.')
     publish_at=str(payload.get('publish_at') or '')
     if publish_at:
-        try:
-            dt=datetime.fromisoformat(publish_at.replace('Z','+00:00'))
-            if dt.tzinfo is None or dt<=datetime.now(timezone.utc): raise ValueError()
-        except ValueError: raise HTTPException(422,'publish_at must be a future timezone-aware ISO 8601 timestamp.')
+        if not _future(publish_at): raise HTTPException(422,'publish_at must be a future timezone-aware ISO 8601 timestamp.')
         if privacy!='private': raise HTTPException(422,'Scheduled YouTube videos must be uploaded as private with a future publishAt value.')
+    _refuse_duplicate(db,digest,channel.channel_id,None,body.allow_duplicate)
     thumb=''
     if payload.get('thumbnail_path'):
-        tp=Path(payload['thumbnail_path']).expanduser().resolve()
-        if not tp.is_relative_to(settings.storage_path): raise HTTPException(400,'Thumbnail must be inside the application storage directory.')
-        if not tp.is_file(): raise HTTPException(400,'Thumbnail file does not exist.')
+        tp=_inside_storage(payload['thumbnail_path'],'Thumbnail')
         if tp.suffix.lower() not in ('.jpg','.jpeg','.png'): raise HTTPException(400,'Thumbnail must be JPG or PNG.')
         if tp.stat().st_size>2*1024*1024: raise HTTPException(400,'Thumbnail must be 2 MB or smaller.')
         thumb=str(tp)
-    row=UploadRequest(idempotency_key=payload['idempotency_key'],channel_id=channel.channel_id,video_path=str(p),file_sha256=digest,title=payload['title'].strip(),description=payload.get('description',''),tags_json=json.dumps(payload.get('tags',[])),category_id=str(payload.get('category_id','27')),privacy_status=privacy,publish_at=publish_at,thumbnail_path=thumb,playlist_id=payload.get('playlist_id',''),approval_status='pending',upload_status='awaiting_approval')
+    row=UploadRequest(idempotency_key=payload['idempotency_key'],channel_id=channel.channel_id,video_path=str(p),file_sha256=digest,title=payload['title'].strip(),description=payload.get('description',''),tags_json=json.dumps(payload.get('tags',[])),category_id=str(payload.get('category_id','27')),privacy_status=privacy,publish_at=publish_at,thumbnail_path=thumb,playlist_id=payload.get('playlist_id',''),allow_duplicate=body.allow_duplicate,approval_status='pending',upload_status='awaiting_approval')
     db.add(row); db.commit(); db.refresh(row)
     return _upload_dict(row)
 
@@ -195,18 +205,29 @@ def approve_upload(upload_id:int,body:UploadApproveRequest,db:Session=Depends(ge
     if row.upload_status in ('uploading','uploaded','unknown'): raise HTTPException(409,f'This upload is already {row.upload_status}.')
     if payload.get('confirmation')!=required: raise HTTPException(400,f'Type exactly: {required}')
     if not str(payload.get('approved_by','')).strip(): raise HTTPException(422,'approved_by is required for the audit trail.')
+    if row.publish_at and not _future(row.publish_at): raise HTTPException(409,'The scheduled time has passed. Delete this request and prepare a new one.')
     _,digest=_file_hash(row.video_path)
     if digest!=row.file_sha256: raise HTTPException(409,'Video file changed after request creation. Create a new upload request and approve it again.')
     row.approval_status='approved'; row.approval_phrase=required; row.approved_by=payload['approved_by'].strip(); row.approved_at=datetime.now(timezone.utc); row.upload_status='approved'; db.commit(); db.refresh(row); return _upload_dict(row)
+
+def _reopen(row,db,status,message):
+    """An approval that no longer holds goes back to the owner instead of leaving a request nobody can approve."""
+    row.approval_status='pending'; row.approved_at=None; row.upload_status='awaiting_approval'; row.error=message; db.commit()
+    raise HTTPException(status,message)
 
 def start_upload(row,db):
     """Check every safeguard, then claim the request so it can only ever be sent once."""
     if row.upload_status=='unknown': raise HTTPException(409,'Upload outcome is unknown. Check YouTube Studio and reconcile the video ID before retrying to avoid a duplicate public upload.')
     if row.approval_status!='approved' or not row.approved_at: raise HTTPException(403,'Human approval is required before upload.')
-    if row.privacy_status=='public' and (datetime.now(timezone.utc)-row.approved_at.replace(tzinfo=timezone.utc)).total_seconds()>600: raise HTTPException(403,'Public-upload approval expired after 10 minutes. Review and approve again immediately before upload.')
+    # A scheduled video becomes public by itself, so its approval is as short-lived as a public one.
+    if (row.privacy_status=='public' or row.publish_at) and (datetime.now(timezone.utc)-row.approved_at.replace(tzinfo=timezone.utc)).total_seconds()>600: _reopen(row,db,403,'Public-upload approval expired after 10 minutes. Review and approve again immediately before upload.')
+    if row.publish_at and not _future(row.publish_at): _reopen(row,db,409,'The scheduled time has passed. Delete this request and prepare a new one.')
+    from app.production.engine import release_problem
+    if problem:=release_problem(row.video_path,db): _reopen(row,db,409,f'{problem} Fix the rights record or render again before uploading.')
     _,digest=_file_hash(row.video_path)
     if digest!=row.file_sha256: raise HTTPException(409,'Video changed after approval; prepare and approve a new request.')
     if not db.query(YouTubeChannel).filter_by(channel_id=row.channel_id,connected=True).first(): raise HTTPException(409,'The channel for this upload is not connected.')
+    _refuse_duplicate(db,row.file_sha256,row.channel_id,row.id,row.allow_duplicate)
     claimed=db.execute(update(UploadRequest).where(UploadRequest.id==row.id,UploadRequest.upload_status.in_(('approved','failed'))).values(upload_status='uploading',progress=0,error='')).rowcount
     db.commit(); db.refresh(row)
     if not claimed: raise HTTPException(409,f'This upload is already {row.upload_status}.')
@@ -224,7 +245,9 @@ def perform_upload(upload_id):
         if row.youtube_video_id: return _upload_dict(row)
         if row.upload_status!='uploading': raise PermanentError(f'Upload is {row.upload_status}, not ready to send.')
         def fail(status,message):
-            row.upload_status=status; row.error=redact(message)[:2000]; db.commit(); raise PermanentError(row.error)
+            row.upload_status=status; row.error=redact(message)[:2000]
+            if status=='failed': row.approval_status='pending'; row.approved_at=None  # one approval covers one attempt
+            db.commit(); raise PermanentError(row.error)
         try:
             creds=_credentials(db.query(YouTubeChannel).filter_by(channel_id=row.channel_id,connected=True).first(),db)
             _,_,build,MediaFileUpload=_load_google(); yt=build('youtube','v3',credentials=creds,cache_discovery=False)
@@ -260,7 +283,23 @@ def _on_upload_stale(payload,final):
         row=db.get(UploadRequest,int(payload['upload_id']))
         if row and row.upload_status=='uploading':
             if payload.get('_cancelled'): row.upload_status='approved'; row.error='Cancelled before anything was sent.'
-            else: row.upload_status='unknown'; row.error='The application stopped during this upload. Check YouTube Studio and reconcile before retrying.'
+            else: mark_interrupted(db,row.id)
+
+def mark_interrupted(db,upload_id):
+    row=db.get(UploadRequest,upload_id or 0)
+    if row and row.upload_status=='uploading': row.upload_status='unknown'; row.error='The application stopped during this upload. Check YouTube Studio and reconcile before retrying.'
+
+def sweep_interrupted():
+    """After a crash no running job may own an 'uploading' row any more. Its outcome is unknown, never 'still uploading'."""
+    from app.core.job_queue import ACTIVE, DurableJob
+    from app.models.orchestration import WorkflowProject
+    with SessionLocal.begin() as db:
+        owned=set()
+        for j in db.query(DurableJob).filter(DurableJob.status.in_(ACTIVE),DurableJob.job_type.in_(('youtube_upload','workflow_run'))):
+            if j.job_type=='youtube_upload': owned.add(j.ref_id)
+            elif w:=db.get(WorkflowProject,j.ref_id or 0): owned.add((w.context_json or {}).get('upload_id'))
+        for row in db.query(UploadRequest).filter_by(upload_status='uploading').all():
+            if row.id not in owned: mark_interrupted(db,row.id)
 
 register_handler('youtube_upload',lambda payload:perform_upload(int(payload['upload_id'])),lane='upload',on_stale=_on_upload_stale)
 

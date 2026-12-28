@@ -27,16 +27,8 @@ STARTER_SOURCES = [
     {"title": "Library of Congress — Veterans History Project", "url": "https://www.loc.gov/programs/veterans-history-project/", "publisher": "Library of Congress", "kind": "oral_history", "authority": "primary_archive", "description": "First-person accounts and archival materials documenting U.S. veterans' experiences."},
 ]
 
-NICHE_DEFAULT = {
-    "name": "US military history and operations",
-    "description": "Evidence-led documentary videos about U.S. military history, campaigns, operations, people, decisions, technology and archival footage. Initial format: 10–20 minute incident compilations with restrained narration.",
-    "target_audience": ["Viewers interested in U.S. military history and documented operations", "Military-history documentary viewers", "Viewers interested in archival footage and first-person accounts", "Students and general audiences seeking contextual explanations"],
-    "viewer_interests": ["Documented operations and campaign timelines", "Declassified records and archival footage", "Personal accounts and unit histories", "Strategic decisions and historical context", "Aircraft, ships, equipment and logistics in historical context"],
-    "viewer_questions": ["What happened, and what do primary records show?", "Why was the operation undertaken?", "What did participants experience?", "What is confirmed versus disputed?", "Where can original footage and documents be found?"],
-    "recurring_problems": ["Conflicting timelines and casualty/force figures across sources", "Archival footage without clear provenance or reuse terms", "Over-simplified narratives that omit context", "Difficult-to-find unit records and primary documents"],
-    "content_gaps": ["Source-led timelines with citations on screen", "Clear separation of documented facts and disputed accounts", "Asset-level footage provenance and rights notes", "Under-covered support, logistics, intelligence and individual experiences"],
-    "competitor_channels": []
-}
+# A new installation starts empty. The owner chooses the subject; nothing is assumed.
+NICHE_DEFAULT = {"name": "", "description": "", "target_audience": [], "viewer_interests": [], "viewer_questions": [], "recurring_problems": [], "content_gaps": [], "competitor_channels": []}
 
 # Subject x editorial angle matrix creates 100 candidate concepts, not claims of market demand.
 SUBJECTS = [

@@ -50,6 +50,9 @@ def storage_path(raw: str | Path, must_exist: bool = True) -> Path:
     """Resolve a path and refuse anything outside application storage, including via links."""
     if not str(raw).strip() or '\0' in str(raw):
         raise ValueError('A media path is required.')
+    # Resolving a network path makes Windows contact that server and send it the user's login hash.
+    if re.match(r'[\\/]{2}', str(raw).strip()) and not str(raw).startswith(str(STORAGE)):
+        raise ValueError('Network paths are not allowed.')
     path = Path(str(raw).replace('\\', '/') if '\\' in str(raw) and not Path(str(raw)).exists() else str(raw)).expanduser()
     path = (path if path.is_absolute() else STORAGE / path).resolve()
     if not path.is_relative_to(STORAGE.resolve()):
@@ -174,6 +177,29 @@ def audio_asset(path: str, db) -> MediaAsset | None:
     return None
 
 
+def release_problem(video: str | Path, db) -> str:
+    """Compare a finished render's rights manifest with the current rights records. Empty when nothing was withdrawn."""
+    path = storage_path(video)
+    sidecar = path.with_suffix('.rights.json')
+    if not sidecar.is_file():
+        ours = db.query(RenderJob).filter_by(output_path=str(path)).first()
+        return 'The rights manifest of this render is missing.' if ours else ''
+    try:
+        manifest = json.loads(sidecar.read_text(encoding='utf-8'))
+    except ValueError:
+        return 'The rights manifest of this render cannot be read.'
+    for item in [*manifest.get('assets', []), *manifest.get('audio_assets', [])]:
+        if item.get('asset_id'):
+            rows = [a for a in [db.get(MediaAsset, item['asset_id'])] if a]
+        else:  # manifests written before 2.2 name the file only
+            rows = [a for a in db.query(MediaAsset) if Path(a.path).name == Path(item.get('media_path', '')).name]
+            if not rows:
+                continue  # an old demo export whose library entries were never installed here
+        if not any(a.approved and a.rights_status in CLEARED for a in rows):
+            return f'Rights for "{item.get("name") or item.get("media_path")}" are no longer approved.'
+    return ''
+
+
 def _segment(asset: MediaAsset, scene, size: tuple[int, int], t: Timeline, total: float, done: float, report) -> Path:
     """Render one scene, reusing an identical earlier result so a resumed render skips finished work."""
     src = storage_path(asset.path)
@@ -253,10 +279,10 @@ def _manifest(project: ProductionProject, t: Timeline, output: Path, validation:
     for path, approved in ((t.narration_path, t.narration_approved), (t.music_path, t.music_approved)):
         if path:
             a = audio_asset(path, db)
-            audio.append({'media_path': relative(storage_path(path)), 'approved': approved, 'rights_status': a.rights_status if a else 'unverified', 'rights_basis': a.rights_basis if a else '', 'attribution': a.attribution if a else ''})
+            audio.append({'asset_id': a.id if a else None, 'media_path': relative(storage_path(path)), 'approved': approved, 'rights_status': a.rights_status if a else 'unverified', 'rights_basis': a.rights_basis if a else '', 'attribution': a.attribution if a else ''})
     return {
         'project': project.title, 'output': output.name, 'rendered_at': datetime.now(timezone.utc).isoformat(), 'validation': validation,
-        'assets': [{'name': a.name, 'media_path': relative(storage_path(a.path)), 'source_url': a.source_url, 'rights_status': a.rights_status, 'rights_basis': a.rights_basis, 'attribution': a.attribution} for a in assets.values()],
+        'assets': [{'asset_id': a.id, 'name': a.name, 'media_path': relative(storage_path(a.path)), 'source_url': a.source_url, 'rights_status': a.rights_status, 'rights_basis': a.rights_basis, 'attribution': a.attribution} for a in assets.values()],
         'audio_assets': audio,
     }
 
@@ -367,15 +393,32 @@ def on_render_stale(payload: dict, final: bool) -> None:
 
 def prune_cache(max_bytes: int = 5_000_000_000) -> int:
     """Delete the least recently used scene segments above the size limit."""
-    files = sorted(CACHE.glob('*.mp4'), key=lambda p: p.stat().st_mtime, reverse=True)
-    used = freed = 0
-    for path in files:
-        size = path.stat().st_size
-        used += size
-        if used > max_bytes and not path.name.endswith('.part.mp4'):
-            path.unlink(missing_ok=True)
-            freed += size
-    return freed
+    if not render_lock.acquire(blocking=False):
+        return 0  # a running render still needs its finished segments
+    try:
+        files = sorted(CACHE.glob('*.mp4'), key=lambda p: p.stat().st_mtime, reverse=True)
+        used = freed = 0
+        for path in files:
+            size = path.stat().st_size
+            used += size
+            if used > max_bytes and not path.name.endswith('.part.mp4'):
+                path.unlink(missing_ok=True)
+                freed += size
+        return freed
+    finally:
+        render_lock.release()
+
+
+def clean_partials() -> int:
+    """Remove half-written files left by a crash or power cut. Skipped while any job is still alive."""
+    from app.models.jobs import DurableJob
+    with SessionLocal() as db:
+        if db.query(DurableJob).filter_by(status='running').count():
+            return 0
+    leftovers = [*EXPORTS.glob('*.part.mp4'), *CACHE.glob('*.part.mp4'), *(p for p in CACHE.glob('tmp*') if p.is_dir())]
+    for path in leftovers:
+        shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
+    return len(leftovers)
 
 
 def demo_file(name: str) -> Path:

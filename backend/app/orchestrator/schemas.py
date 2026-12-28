@@ -6,7 +6,7 @@ from app.orchestrator.pipeline import WorkflowConfig
 class WorkflowCreateRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     title: str = ""
-    niche: str = "US military history and operations"
+    niche: str = Field(default="", max_length=200)  # empty uses the saved channel profile
     source_idea_id: str = ""
     config: WorkflowConfig = Field(default_factory=WorkflowConfig)
 

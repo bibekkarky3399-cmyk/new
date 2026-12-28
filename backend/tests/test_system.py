@@ -173,33 +173,33 @@ def test_missing_metrics_are_unknown_not_zero(client):
 
 
 def test_upgrade_from_the_original_database_keeps_data(tmp_path):
-    """A V2.0 database, before any of the new columns, is migrated in place."""
+    """Uses the schema that V2.0 really created (exported from the original import), with rows in it."""
+    from pathlib import Path
     from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
     from app.database.migrations import MIGRATIONS, run_migrations
     from app.database.session import Base
+    from app.models.orchestration import WorkflowProject
     path = tmp_path / "old.db"
-    fresh = create_engine(f"sqlite:///{path}")
-    Base.metadata.create_all(fresh)
-    fresh.dispose()
     con = sqlite3.connect(path)
-    added = [(op[1], op[2]) for m in MIGRATIONS for part in m if isinstance(part, (list, tuple)) for op in part if op[0] == "add_column"]
-    assert added
-    for table, column in added:
-        for (name, sql) in con.execute("SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", (table,)).fetchall():
-            if column in sql:
-                con.execute(f'DROP INDEX "{name}"')
-        con.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
-    con.execute("DROP TABLE IF EXISTS schema_migrations")
-    con.execute("INSERT INTO projects (title, status, content_type, niche, created_at, updated_at) VALUES ('Keep me','draft','long','x','2026-01-01','2026-01-01')") if {"content_type", "niche"} <= {r[1] for r in con.execute("PRAGMA table_info(projects)")} else None
+    con.executescript((Path(__file__).parent / "data" / "v2_0_schema.sql").read_text())
+    con.execute("INSERT INTO projects VALUES (1,'Keep me','','draft','2026-01-01 00:00:00','2026-01-01 00:00:00')")
+    con.execute("INSERT INTO workflow_projects VALUES (1,'Old workflow','History','','active','[]','2026-01-01 00:00:00','2026-01-01 00:00:00')")
+    con.execute("INSERT INTO youtube_upload_requests VALUES (1,'k','UC','v.mp4','0','Old upload','','[]','27','private','','','','approved','','Owner','2026-01-01 00:00:00','uploaded',100,'VID','','2026-01-01 00:00:00','2026-01-01 00:00:00')")
     con.commit(); con.close()
     old = create_engine(f"sqlite:///{path}")
-    assert run_migrations(old)
+    Base.metadata.create_all(old)
+    assert run_migrations(old) == [m[0] for m in MIGRATIONS[3:]]
     assert run_migrations(old) == []
-    old.dispose()
+    with Session(old) as db:
+        assert db.get(WorkflowProject, 1).title == "Old workflow" and db.get(WorkflowProject, 1).run_state == "idle"
+        up = db.get(UploadRequest, 1)
+        assert up.youtube_video_id == "VID" and up.allow_duplicate is False
     con = sqlite3.connect(path)
-    for table, column in added:
-        assert column in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}, (table, column)
-    con.close()
+    assert con.execute("SELECT title FROM projects").fetchone()[0] == "Keep me"
+    for table in Base.metadata.sorted_tables:
+        assert {c.name for c in table.columns} <= {r[1] for r in con.execute(f"PRAGMA table_info({table.name})")}, table.name
+    con.close(); old.dispose()
 
 
 def test_automation_tick_is_safe_to_run(client):

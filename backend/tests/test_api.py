@@ -24,8 +24,8 @@ def test_intelligence_niche_profile(client):
     response = client.get("/api/intelligence/niche")
     assert response.status_code == 200
     data = response.json()
-    assert data["name"] == "US military history and operations"
-    assert len(data["target_audience"]) >= 3
+    assert data["name"] == "" and data["target_audience"] == []  # no niche is assumed for a new channel
+    assert data["target_audience"] == []
 
 
 def test_research_report_persists_official_source_register(client):
@@ -225,7 +225,7 @@ def test_orchestrator_registry_exposes_specialized_agent_contracts(client):
 
 
 def test_workflow_sequencing_and_explicit_approval_gates(client):
-    created=client.post('/api/orchestrator/workflows',json={'title':'Doolittle Raid documentary'})
+    created=client.post('/api/orchestrator/workflows',json={'title':'Doolittle Raid documentary','niche':'History'})
     assert created.status_code==200
     wid=created.json()['id']
     blocked=client.patch(f'/api/orchestrator/workflows/{wid}/stages/audience_definition',json={'status':'in_progress'})
@@ -289,7 +289,7 @@ def test_end_to_end_landscape_and_vertical_sample_renders(client):
 
 
 def test_workflow_cannot_skip_critical_release_gates(client):
-    wid=client.post('/api/orchestrator/workflows',json={'title':'Gate test'}).json()['id']
+    wid=client.post('/api/orchestrator/workflows',json={'title':'Gate test','niche':'History'}).json()['id']
     response=client.patch(f'/api/orchestrator/workflows/{wid}/stages/rights_verification',json={'status':'skipped','notes':'skip rights'})
     assert response.status_code==403
     response=client.patch(f'/api/orchestrator/workflows/{wid}/stages/youtube_publishing',json={'status':'skipped','notes':'skip publish'})
@@ -305,7 +305,7 @@ def test_system_readiness_reports_real_module_counts(client):
 
 
 def test_non_gate_workflow_stages_cannot_use_approved_status(client):
-    wid=client.post('/api/orchestrator/workflows',json={'title':'Approval state validation'}).json()['id']
+    wid=client.post('/api/orchestrator/workflows',json={'title':'Approval state validation','niche':'History'}).json()['id']
     response=client.patch(f'/api/orchestrator/workflows/{wid}/stages/channel_setup',json={'status':'approved'})
     assert response.status_code==422
 
@@ -355,7 +355,7 @@ def test_niche_aware_idea_generation_avoids_military_hardcoding(client):
 
 def test_dashboard_summary_aggregates_real_workspace_tables(client):
     client.post('/api/production/projects', json={'title': 'Prod 1', 'format': 'landscape', 'duration_type': 'long_form'})
-    client.post('/api/orchestrator/workflows', json={'title': 'WF 1'})
+    client.post('/api/orchestrator/workflows', json={'title':'WF 1','niche':'History'})
     client.post('/api/intelligence/research', json={'topic': 'Test Topic', 'include_starter_sources': True, 'search_web': False})
     client.post('/api/intelligence/ideas/generate', json={'niche': 'Tech reviews', 'count': 10})
     summary = client.get('/api/dashboard/summary').json()
@@ -381,7 +381,7 @@ def test_delete_routes_remove_records_and_cors_allows_delete(client):
     batch = client.post('/api/intelligence/ideas/generate', json={'niche': 'History', 'count': 5}).json()
     assert client.delete(f"/api/intelligence/ideas/batches/{batch['batch_id']}").status_code == 200
 
-    wf = client.post('/api/orchestrator/workflows', json={'title': 'Temp WF'}).json()
+    wf = client.post('/api/orchestrator/workflows', json={'title':'Temp WF','niche':'History'}).json()
     assert client.delete(f"/api/orchestrator/workflows/{wf['id']}").status_code == 200
 
     mem = client.post('/api/orchestrator/memory', json={'category': 'pref', 'key': 'k', 'value': 'v'}).json()
@@ -525,6 +525,7 @@ def test_mocked_upload_success_unknown_and_reconcile(client, monkeypatch):
         'video_path': str(video),
         'title': 'Ambiguous Upload',
         'privacy_status': 'private',
+        'allow_duplicate': True,
     }).json()
     client.post(f"/api/publishing/uploads/{up2['id']}/approve", json={'confirmation': 'APPROVE VIDEO UPLOAD', 'approved_by': 'Owner'})
 

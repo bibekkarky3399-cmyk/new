@@ -3,7 +3,7 @@ import logging
 from contextvars import ContextVar
 from logging.handlers import RotatingFileHandler
 from app.config import settings
-from app.core.secrets import RedactingFilter
+from app.core.secrets import RedactingArgsFilter, RedactingFilter
 
 request_id: ContextVar[str] = ContextVar("request_id", default="-")
 
@@ -28,6 +28,10 @@ def configure_logging() -> None:
     # HTTP clients log full URLs, which can carry API keys in the query string.
     for noisy in ("httpx", "httpcore", "httpx2", "googleapiclient.discovery", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    # The server's own loggers bypass the handlers below. Its access log contains OAuth codes from the callback URL.
+    for name, cls in (("uvicorn.access", RedactingArgsFilter), ("uvicorn.error", RedactingFilter)):
+        if not any(isinstance(f, cls) for f in logging.getLogger(name).filters):
+            logging.getLogger(name).addFilter(cls())
     if any(getattr(h, "_ytai", False) for h in root.handlers):
         return
     settings.log_path.mkdir(parents=True, exist_ok=True)

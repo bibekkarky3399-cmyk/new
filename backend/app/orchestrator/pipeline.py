@@ -32,6 +32,7 @@ from app.production.schemas import Timeline
 
 logger = logging.getLogger(__name__)
 DONE = ("completed", "approved", "skipped")
+UNSENT = ("awaiting_approval", "approved", "failed")
 
 
 class WorkflowConfig(WorkflowDefaults):
@@ -73,7 +74,8 @@ class Ctx:
         self.db.commit()
 
     def agent(self, agent_id: str, **data) -> dict:
-        return agents.run_now(agent_id, data, self.row.id)
+        redone = self.data.get("redo_count")
+        return agents.run_now(agent_id, data, self.row.id, f"redo-{self.row.id}-{redone}" if redone else "")
 
     def project(self) -> ProductionProject:
         self.db.expire_all()
@@ -113,7 +115,7 @@ def topic_discovery(c: Ctx):
 
 def research(c: Ctx):
     questions = c.need("audience", "Define the audience first.")["viewer_questions"][:3]
-    out = c.agent("investigative_researcher", topic=c.config.topic or c.row.title, research_question=" ".join(questions), source_urls=c.config.source_urls)
+    out = c.agent("investigative_researcher", topic=c.config.topic or c.row.title, research_question=" ".join(questions), source_urls=c.config.source_urls, niche=c.row.niche)
     c.put(report_id=out["report_id"])
     return str(out["report_id"]), f"{len(out['findings'])} findings with verified quotes from {len(out['sources'])} readable sources."
 
@@ -143,7 +145,7 @@ def idea_selection(c: Ctx):
 
 def script_generation(c: Ctx):
     idea, project = c.need("idea", "Select an idea first."), c.project()
-    out = c.agent("scriptwriter", project_id=project.id, title=idea["title"], angle=idea["angle"], hook=idea["hook"], report_id=c.data.get("report_id"), target_minutes=c.config.target_minutes, language=c.config.language, tone=c.config.tone)
+    out = c.agent("scriptwriter", project_id=project.id, title=idea["title"], angle=idea["angle"], hook=idea["hook"], report_id=c.data.get("report_id"), target_minutes=c.config.target_minutes, language=c.config.language, tone=c.config.tone, niche=c.row.niche)
     m = out["metrics"]
     return str(out["id"]), f"Script version {out['version']}: {m['scenes']} scenes, {m['words']} words, about {m['estimated_seconds'] / 60:.1f} minutes."
 
@@ -205,6 +207,13 @@ def on_rights_approved(db: Session, row: WorkflowProject, approver: str) -> None
             footage.clear_asset(db, c, approver)
 
 
+def script_approved(row: WorkflowProject, version) -> bool:
+    """Approval covers the exact wording the owner approved or typed. Later AI wording needs a new look."""
+    if (row.config_json or {}).get("review_mode") == "autopilot":
+        return True
+    return version.id == (row.context_json or {}).get("approved_version_id") or version.source in ("manual", "restore")
+
+
 def production_planning(c: Ctx):
     project = c.project()
     out = c.agent("production_planner", project_id=project.id)
@@ -235,14 +244,21 @@ def voice_generation(c: Ctx):
             ctx.progress(round(n / len(t.scenes) * 95), f"Narrating scene {n} of {len(t.scenes)}")
     if not any(s.audio_path for s in t.scenes):
         raise Blocked("The script has no narration to read.")
+    fresh = Timeline.model_validate(c.project().timeline_json or {})
+    if [s.narration for s in fresh.scenes] != [s.narration for s in t.scenes]:
+        raise Blocked("The narration text changed while it was being recorded. Continue to record the changed scenes.")
     silent = engine.AUDIO / "silence.mp3"
     if not silent.is_file():
         engine.run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "1", str(silent)])
     path = tts.join_with_gaps([(Path(s.audio_path) if s.audio_path else silent, s.duration) for s in t.scenes])
-    asset = service.register_asset(c.db, f"Narration: {project.title}", path, "audio", "permission_granted", f"Synthetic narration of this project's own script, made with {cfg.tts_provider}. Confirm the voice provider's terms allow your use.", "", "", True)
-    t.narration_path, t.narration_approved = asset.path, not c.guided
+    asset = service.register_asset(c.db, f"Narration: {project.title}", path, "audio", "permission_granted", f"Synthetic narration of this project's own script, made with {cfg.tts_provider}. Confirm the voice provider's terms allow your use.", "", "", not c.guided)
+    # Only the narration results are written, so music, subtitle and transition edits made meanwhile survive.
+    fresh = Timeline.model_validate(c.project().timeline_json or {})
+    for scene, spoken in zip(fresh.scenes, t.scenes):
+        scene.duration, scene.audio_path = spoken.duration, spoken.audio_path
+    fresh.narration_path, fresh.narration_approved = asset.path, not c.guided
     project = c.project()
-    project.timeline_json = t.model_dump()
+    project.timeline_json = fresh.model_dump()
     c.db.commit()
     summary = f"{sum(s.duration for s in t.scenes):.0f}s of narration for {len(t.scenes)} scenes."
     if c.guided:
@@ -255,7 +271,7 @@ def video_rendering(c: Ctx):
     if c.data.get("planned_version_id") != scripts.latest(c.db, project.id).id:
         raise Blocked("The script changed after production planning. Redo production planning so the video matches it.")
     if problem := engine.approval_problem(project, c.db):
-        raise Blocked(problem)
+        raise Blocked(f"{problem} Fix or approve it on the Production page, then continue.")
     c.db.query(RenderJob).filter(RenderJob.project_id == project.id, RenderJob.status.in_(("queued", "rendering"))).update({"status": "failed", "error": "Replaced by a newer render."})
     render = RenderJob(project_id=project.id)
     c.db.add(render)
@@ -330,17 +346,21 @@ def youtube_publishing(c: Ctx):
     if not c.db.query(YouTubeChannel).filter_by(connected=True).first():
         raise Blocked("Connect your YouTube channel under Publishing, then continue.")
     upload = c.db.get(UploadRequest, c.data.get("upload_id") or 0)
-    if not upload:
+    if not upload or upload.upload_status in UNSENT:
         seo = c.db.get(SeoPackage, c.need("seo_id", "Create the SEO package first."))
         thumb = c.db.get(MediaAsset, c.need("thumbnail_id", "Create a thumbnail first."))
-        key = f"workflow-{c.row.id}-render-{render.id}-seo-{seo.id}"
+        key = f"workflow-{c.row.id}-render-{render.id}-seo-{seo.id}-thumb-{thumb.id}-{c.config.privacy_status}"
+        # A request built from an older choice must not stay approvable next to the current one.
+        for old in c.db.query(UploadRequest).filter(UploadRequest.idempotency_key.like(f"workflow-{c.row.id}-%"), UploadRequest.idempotency_key != key, UploadRequest.upload_status.in_(UNSENT)).all():
+            c.db.delete(old)
+        c.db.commit()
         upload = c.db.query(UploadRequest).filter_by(idempotency_key=key).first()
         if not upload:
             pub.create_upload(pub.UploadCreateRequest(idempotency_key=key, video_path=render.output_path, title=seo.title, description=seo.description, tags=seo.tags, privacy_status=c.config.privacy_status, thumbnail_path=thumb.path), c.db)
             upload = c.db.query(UploadRequest).filter_by(idempotency_key=key).one()
         c.put(upload_id=upload.id)
     c.db.refresh(upload)
-    if upload.upload_status == "awaiting_approval" or upload.upload_status == "failed":
+    if upload.upload_status in ("awaiting_approval", "failed"):
         raise Waiting(f"Approve upload #{upload.id} ({upload.privacy_status}) to send it to YouTube." + (f" Last attempt: {upload.error}" if upload.error else ""), str(upload.id))
     if upload.upload_status == "approved":
         pub.start_upload(upload, c.db)
@@ -396,7 +416,7 @@ def reset_from(db: Session, row: WorkflowProject, stage_id: str) -> None:
     """Clear a stage and everything after it, because later work was built on it."""
     index = [s["id"] for s in row.stages_json].index(stage_id)
     row.stages_json = [s if i < index else {**s, "status": "not_started", "artifact_ref": "", "notes": "", "approved_by": "", "approved_at": "", "started_at": "", "completed_at": ""} for i, s in enumerate(row.stages_json)]
-    produced = [("idea_generation", ("ideas", "idea", "batch_id")), ("idea_selection", ("idea",)), ("fact_checking", ("checked_version_id",)), ("production_planning", ("planned_version_id",)), ("video_rendering", ("render_id",)),
+    produced = [("idea_generation", ("ideas", "idea", "batch_id")), ("idea_selection", ("idea",)), ("script_generation", ("approved_version_id",)), ("fact_checking", ("checked_version_id",)), ("production_planning", ("planned_version_id",)), ("video_rendering", ("render_id",)),
                 ("thumbnail_generation", ("thumbnail_ids", "thumbnail_id")), ("seo_packaging", ("seo_id",)), ("quality_control", ("quality",)), ("youtube_publishing", ("upload_id",)), ("analytics", ("performance_report_id",))]
     order = [s[0] for s in STAGES]
     context = dict(row.context_json or {})
@@ -404,6 +424,8 @@ def reset_from(db: Session, row: WorkflowProject, stage_id: str) -> None:
         if order.index(sid) >= index:
             for k in keys:
                 context.pop(k, None)
+    # A redo must ask the model again; without this the cache would return the rejected answer.
+    context["redo_count"] = context.get("redo_count", 0) + 1
     row.context_json = context
     row.status = "active"
     db.commit()
@@ -432,7 +454,9 @@ def run(payload: dict) -> dict:
         row = db.get(WorkflowProject, workflow_id)
         if not row:
             raise PermanentError("Workflow not found.")
-        row.run_state, row.status = "running", "active"
+        row.status = "active"
+        if row.run_state != "pausing":  # a pause asked for while the job was queued still counts
+            row.run_state = "running"
         db.commit()
         while True:
             db.refresh(row)
@@ -448,11 +472,11 @@ def run(payload: dict) -> dict:
             sid = stage["id"]
             set_stage(db, row, sid, "in_progress", "started", notes="", started_at=now(), completed_at="")
             job_log(f"Stage started: {stage['name']}")
-            if ctx := current_job():
-                ctx.progress(None, stage["name"])
-            c = Ctx(db, row)
             state, note, ref = "", "", ""
             try:
+                if ctx := current_job():
+                    ctx.progress(None, stage["name"])  # raises when the owner cancelled between two stages
+                c = Ctx(db, row)
                 ref, note = RUNNERS[sid](c)
                 if c.guided and sid in REVIEW:
                     raise Waiting(f"{note} {REVIEW[sid]}", ref)
@@ -473,8 +497,12 @@ def run(payload: dict) -> dict:
                 job = db.get(DurableJob, current_job().job_id) if current_job() else None
                 again = isinstance(exc, RetryableError) and job and job.attempts < job.max_attempts
                 set_stage(db, row, sid, "failed", "failed", notes=redact(str(exc) or type(exc).__name__)[:2000], completed_at=now())
-                row.run_state = "queued" if again else "failed"
+                db.refresh(row)
+                paused = again and row.run_state == "pausing"
+                row.run_state = "paused" if paused else "queued" if again else "failed"
                 db.commit()
+                if paused:
+                    return {"state": "paused", "next_stage": sid}
                 raise
             db.refresh(row)
             if state:
@@ -493,6 +521,8 @@ def on_stale(payload: dict, final: bool) -> None:
         if not row:
             return
         cancelled = payload.get("_cancelled")
+        from app.publishing.routes import mark_interrupted
+        mark_interrupted(db, (row.context_json or {}).get("upload_id"))
         for s in row.stages_json:
             if s["status"] == "in_progress":
                 set_stage(db, row, s["id"], "not_started" if not final or cancelled else "failed", "interrupted", notes="Interrupted by an application restart.")

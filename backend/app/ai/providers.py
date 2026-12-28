@@ -92,7 +92,11 @@ def _client(t: Target) -> httpx.Client:
 
 def _network(t: Target, exc: Exception) -> Exception:
     hint = " Is Ollama running?" if t.kind == "ollama" else ""
-    return RetryableError(f"{t.name} did not respond ({type(exc).__name__}).{hint}")
+    error = RetryableError(f"{t.name} did not respond ({type(exc).__name__}).{hint}")
+    # After the request was sent, a remote provider may have worked and charged even though no reply arrived.
+    never_sent = any(isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError)) for e in (exc, exc.__cause__, exc.__context__))
+    error.maybe_billed = not t.local and not never_sent
+    return error
 
 
 def _ollama(t: Target, system: str, user: str, schema: dict | None, max_tokens: int, keep_alive: str) -> Completion:
@@ -151,6 +155,11 @@ def _anthropic_error(t: Target, exc: Exception) -> Exception:
     return _network(t, exc)
 
 
+def _with_usage(tokens_in: int, tokens_out: int, exc: Exception) -> Exception:
+    exc.usage = (tokens_in, tokens_out)
+    return exc
+
+
 def _anthropic(t: Target, system: str, user: str, schema: type | None, max_tokens: int, effort: str) -> Completion:
     import anthropic
     extra: dict = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"} if t.model.startswith(FALLBACK_MODELS) else {}
@@ -168,13 +177,13 @@ def _anthropic(t: Target, system: str, user: str, schema: type | None, max_token
             message = stream.get_final_message()
     except anthropic.APIError as exc:
         raise _anthropic_error(t, exc) from exc
-    if message.stop_reason == "refusal":
-        raise PermanentError(f"{t.name} declined this request for safety reasons. Reword the topic or use another provider.")
-    if message.stop_reason == "schema_enforcement_failed":
-        raise RetryableError(f"{t.name} could not produce the required structure.")
     usage = message.usage
     # Cached input is billed differently, so counting it at the full input rate keeps the budget conservative.
     tokens_in = usage.input_tokens + (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
+    if message.stop_reason == "refusal":
+        raise _with_usage(tokens_in, usage.output_tokens, PermanentError(f"{t.name} declined this request for safety reasons. Reword the topic or use another provider."))
+    if message.stop_reason == "schema_enforcement_failed":
+        raise _with_usage(tokens_in, usage.output_tokens, RetryableError(f"{t.name} could not produce the required structure."))
     return Completion("".join(b.text for b in message.content if b.type == "text"), tokens_in, usage.output_tokens, message.model, message.stop_reason == "max_tokens")
 
 

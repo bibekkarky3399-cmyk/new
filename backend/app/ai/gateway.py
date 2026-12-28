@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from app.ai import providers
 from app.ai.providers import ANTHROPIC_DEFAULT, KINDS, Target
 from app.core import app_settings
-from app.core.job_queue import PermanentError, RetryableError, backoff_seconds, check_cancelled, job_log
+from app.core.job_queue import JobCancelled, PermanentError, RetryableError, backoff_seconds, check_cancelled, job_log
 from app.core.secrets import decrypt, remember
 from app.database.session import SessionLocal
 from app.models.ai import AgentConfig, AICache, AIProvider, AIUsage
@@ -48,6 +48,7 @@ class RunScope:
     cost: float | None = 0.0
     calls: int = 0
     cached: int = 0
+    salt: str = ""  # changes the cache key when the owner asked for a new answer
 
 
 scope: ContextVar[RunScope | None] = ContextVar("ai_scope", default=None)
@@ -139,6 +140,8 @@ def _check_budget(t: Target, est_input: int, max_tokens: int, run: RunScope | No
     ai = app_settings.read("ai")
     summary = usage_summary()
     today, month = summary["today"], summary["month"]
+    if t.prices() is None and not ai.allow_unpriced_models:
+        raise BudgetExceeded(f"No price is known for {t.model} on {t.name}, so your spending limits cannot protect you. Enter its price under AI providers (for a second model, add the provider again with that model as its default), or allow unpriced models under Limits.")
     worst = t.cost(est_input, max_tokens) or 0.0
     problem = ""
     if today["calls"] >= ai.max_calls_per_day:
@@ -204,26 +207,35 @@ def _parse(text: str, schema: type[T], check: Callable[[T], list[str]] | None) -
     return data, check(data) if check else []
 
 
+def _billed(exc: Exception, worst: tuple[int, int]) -> tuple[int, int]:
+    """Tokens to charge for a failed call: what the provider reported, or an upper estimate when it went silent."""
+    return getattr(exc, "usage", None) or (worst if getattr(exc, "maybe_billed", False) else (0, 0))
+
+
 def _call(t: Target, task: str, system: str, user: str, schema, max_tokens: int, tier: str, run: RunScope | None) -> providers.Completion:
     keep_alive = app_settings.read("ai").ollama_keep_alive
     for attempt in range(1, t.max_retries + 2):
         check_cancelled()
         started = time.monotonic()
         with _call_lock:
+            worst = (0, 0) if t.local else ((len(system) + len(user)) // 3, max_tokens)
             _check_budget(t, (len(system) + len(user)) // 3, max_tokens, run)
             _throttle(t)
             try:
                 done = providers.complete(t, system, user, schema, max_tokens, tier, keep_alive)
                 _record(t, task, run, started, (done.input_tokens, done.output_tokens))
                 return done
+            except JobCancelled:
+                _record(t, task, run, started, worst, state="cancelled", error="Cancelled; tokens are an upper estimate.")
+                raise
             except RetryableError as exc:
-                _record(t, task, run, started, state="error", error=str(exc))
+                _record(t, task, run, started, _billed(exc, worst), state="error", error=str(exc))
                 if attempt > t.max_retries:
                     raise
                 delay = exc.retry_after if exc.retry_after is not None else backoff_seconds(attempt)
                 message = str(exc)
             except PermanentError as exc:
-                _record(t, task, run, started, state="error", error=str(exc))
+                _record(t, task, run, started, _billed(exc, worst), state="error", error=str(exc))
                 raise
         if delay > 120:
             raise RetryableError(message, delay)  # long waits belong to the job queue, not a sleeping thread
@@ -247,7 +259,7 @@ def generate(task: str, system: str, user: str, schema: type[T], *, agent_id: st
         if budget < 500:
             raise PermanentError(f"{t.name}: context size {t.context_tokens} is too small for {max_tokens} output tokens. Increase the context size.")
         raise PermanentError(f"The {task} input does not fit in the {t.context_tokens}-token context of {t.model}. Increase the provider's context size or shorten the material.")
-    key = hashlib.sha256(json.dumps([t.kind, t.base_url, t.model, tier, system, user, schema.model_json_schema(), max_tokens], sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([t.kind, t.base_url, t.model, tier, system, user, schema.model_json_schema(), max_tokens, *([run.salt] if run and run.salt else [])], sort_keys=True).encode()).hexdigest()
     if use_cache and ai.cache_days:
         with SessionLocal() as db:
             hit = db.get(AICache, key)

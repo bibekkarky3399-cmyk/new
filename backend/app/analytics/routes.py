@@ -29,6 +29,8 @@ def _parse_period(start, end):
 
 METRICS=('views','impressions','ctr','watch_minutes','average_view_duration','subscribers_gained','subscribers_lost','likes','comments','shares','estimated_revenue')
 
+COUNTS=('views','impressions','subscribers_gained','subscribers_lost','likes','comments','shares')
+
 def measured(x,field):
     """The recorded value, or None when it was never provided. An older row's zero is ambiguous, so it counts as unknown."""
     value=getattr(x,field)
@@ -42,6 +44,16 @@ def mark_measured(x,fields):
 def total(rows,field):
     values=[v for x in rows if (v:=measured(x,field)) is not None]
     return sum(values) if values else None
+
+def average(rows,field):
+    values=[v for x in rows if (v:=measured(x,field)) is not None]
+    return statistics.mean(values) if values else None
+
+def latest_per_video(rows):
+    """One period per video. Stored periods overlap, so adding them up would count the same views again."""
+    latest={}
+    for x in sorted(rows,key=lambda r:(r.period_end,-int(r.period_start.replace('-','')))): latest[x.video_id]=x
+    return list(latest.values())
 
 def video_dict(x):
     return {'id':x.id,'video_id':x.video_id,'title':x.title,'published_at':x.published_at,'period_start':x.period_start,'period_end':x.period_end,**{f:measured(x,f) for f in METRICS},'traffic_sources':json.loads(x.traffic_sources_json or '{}'),'retention':json.loads(x.retention_json or '{}'),'packaging':json.loads(x.packaging_json or '{}'),'production_minutes':x.production_minutes or None,'data_source':x.data_source}
@@ -142,22 +154,26 @@ def import_csv(body:CsvImportRequest,db:Session=Depends(get_db)):
             errors.append({'row':line_no,'reason':'Missing video_id, period_start, or period_end.'}); continue
         try:
             _parse_period(p_start,p_end)
+            values={}
+            for k in num_fields:
+                v=str(raw.get(k) or '').replace(',','').strip()
+                if v:
+                    val=float(v)
+                    if not 0<=val<float('inf'): raise ValueError(f'{k} must be zero or more')
+                    values[k]=int(val) if k in COUNTS else val
+            # Nothing is stored until the whole line is valid, so a skipped line really is skipped.
+            if not values: raise ValueError('The row has no metrics')
             row=db.query(VideoPerformance).filter_by(channel_id=body.channel_id,video_id=vid,period_start=p_start,period_end=p_end).first()
             if not row:
                 row=VideoPerformance(channel_id=body.channel_id,video_id=vid,period_start=p_start,period_end=p_end); db.add(row); db.flush()
             title=(raw.get('title') or raw.get('Video title') or row.title or '').strip()
             row.title=title[:500]
-            for k in num_fields:
-                v=raw.get(k)
-                if v is not None and str(v).strip()!='':
-                    val=float(str(v).replace(',','').strip())
-                    if val<0: raise ValueError(f'{k} cannot be negative')
-                    setattr(row,k,int(val) if k in ('views','impressions','subscribers_gained','subscribers_lost','likes','comments','shares') else val)
-            mark_measured(row,[k for k in METRICS if str(raw.get(k) or '').strip()!=''])
+            for k,val in values.items(): setattr(row,k,val)
+            mark_measured(row,[k for k in values if k in METRICS])
             row.data_source='csv_import'
             imported+=1
-        except Exception as exc:
-            errors.append({'row':line_no,'reason':str(exc)[:180]})
+        except (HTTPException,ValueError) as exc:
+            errors.append({'row':line_no,'reason':str(getattr(exc,'detail',exc))[:180]})
     db.commit()
     return {'imported':imported,'skipped':len(errors),'errors':errors[:25]}
 
@@ -170,14 +186,13 @@ def videos(start_date:str|None=None,end_date:str|None=None,db:Session=Depends(ge
 
 @router.get('/overview')
 def overview(db:Session=Depends(get_db)):
-    rows=db.query(VideoPerformance).all()
+    stored=db.query(VideoPerformance).all(); rows=latest_per_video(stored)
     if not rows: return {'video_count':0,'metrics':{},'comparisons':[],'message':'No analytics data yet. Connect a channel and sync YouTube Analytics, or import historical video metrics.'}
-    # Aggregate unique video-period rows; metrics are descriptive, not causal.
     totals={k:total(rows,k) for k in ['views','impressions','watch_minutes','subscribers_gained','subscribers_lost','likes','comments','shares','estimated_revenue']}
-    totals['average_view_duration_seconds']=statistics.mean([x.average_view_duration for x in rows if x.average_view_duration>0]) if any(x.average_view_duration>0 for x in rows) else None
-    totals['ctr_mean']=statistics.mean([x.ctr for x in rows if measured(x,'ctr') is not None]) if any(measured(x,'ctr') is not None for x in rows) else None
+    totals['average_view_duration_seconds']=average(rows,'average_view_duration')
+    totals['ctr_mean']=average(rows,'ctr')
     comparisons=sorted([video_dict(x) for x in rows],key=lambda x:x['views'] or 0,reverse=True)
-    return {'video_count':len({x.video_id for x in rows}),'period_count':len(rows),'metrics':totals,'comparisons':comparisons,'data_sources':sorted(set(x.data_source for x in rows)),'caveat':'Periods may overlap; aggregate totals across overlapping imports can double-count. Correlation does not establish causation.'}
+    return {'video_count':len(rows),'period_count':len(stored),'metrics':totals,'comparisons':comparisons,'data_sources':sorted(set(x.data_source for x in rows)),'caveat':'Totals use the latest stored period of each video, so videos may cover different dates. Correlation does not establish causation.'}
 
 def _parse_int(value, field: str, default: int = 0) -> int:
     try:
@@ -248,14 +263,13 @@ def weekly_report(body:WeeklyReportRequest,db:Session=Depends(get_db)):
     except ValueError:
         raise HTTPException(422, 'end_date must be a valid ISO date (YYYY-MM-DD).')
     start=end-timedelta(days=6)
-    allrows=db.query(VideoPerformance).filter(VideoPerformance.period_end>=start.isoformat(),VideoPerformance.period_start<=end.isoformat()).all()
-    latest={}
-    for x in allrows:
-        if x.video_id not in latest or x.period_end>latest[x.video_id].period_end: latest[x.video_id]=x
-    rows=list(latest.values())
-    metrics={'videos':len(rows),'views':sum(x.views for x in rows),'watch_minutes':total(rows,'watch_minutes'),'subscribers_gained':total(rows,'subscribers_gained'),'estimated_revenue':total(rows,'estimated_revenue'),'average_view_duration_seconds':statistics.mean([x.average_view_duration for x in rows if x.average_view_duration>0]) if any(x.average_view_duration>0 for x in rows) else None}
-    best=sorted([{'video_id':x.video_id,'title':x.title,'views':x.views,'ctr':measured(x,'ctr'),'average_view_duration':measured(x,'average_view_duration')} for x in rows],key=lambda x:x['views'],reverse=True)[:5]
-    report={'period_start':start.isoformat(),'period_end':end.isoformat(),'metrics':metrics,'top_videos':best,'data_quality':'measured' if rows else 'no_data','limitations':['Weekly values depend on synced/imported date ranges.','Viewer satisfaction and retention are not inferred from views alone.','Revenue is included only when returned or imported.']}
+    # Only results measured inside this week belong in a weekly report. A 28-day row would overstate it about four times.
+    inside=db.query(VideoPerformance).filter(VideoPerformance.period_start>=start.isoformat(),VideoPerformance.period_end<=end.isoformat()).all()
+    longer=db.query(VideoPerformance).filter(VideoPerformance.period_end>=start.isoformat(),VideoPerformance.period_start<=end.isoformat()).count()-len(inside)
+    rows=latest_per_video(inside)
+    metrics={'videos':len(rows),'views':total(rows,'views'),'watch_minutes':total(rows,'watch_minutes'),'subscribers_gained':total(rows,'subscribers_gained'),'estimated_revenue':total(rows,'estimated_revenue'),'average_view_duration_seconds':average(rows,'average_view_duration')}
+    best=sorted([{'video_id':x.video_id,'title':x.title,'views':measured(x,'views'),'ctr':measured(x,'ctr'),'average_view_duration':measured(x,'average_view_duration')} for x in rows],key=lambda x:x['views'] or 0,reverse=True)[:5]
+    report={'period_start':start.isoformat(),'period_end':end.isoformat(),'metrics':metrics,'top_videos':best,'data_quality':'measured' if rows else 'no_data','limitations':[f'{longer} stored results cover longer or shifted periods and were left out. Sync {start.isoformat()} to {end.isoformat()} for this week.' if longer>0 else 'Only results stored for dates inside this week are included.','Viewer satisfaction and retention are not inferred from views alone.','Revenue is included only when returned or imported.']}
     rec=AnalyticsReport(report_type='weekly',period_start=start.isoformat(),period_end=end.isoformat(),title='Weekly channel performance',report_json=json.dumps(report)); db.add(rec); db.commit(); report['report_id']=rec.id
     return report
 

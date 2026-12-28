@@ -49,7 +49,7 @@ def stage(w, sid):
 
 
 def create(client, **config):
-    body = {"title": "Liberty ships", "config": {"target_minutes": 0.3, "footage_providers": ["wikimedia"], **config}}
+    body = {"title": "Liberty ships", "niche": "Industrial history", "config": {"target_minutes": 0.3, "footage_providers": ["wikimedia"], **config}}
     return client.post("/api/orchestrator/workflows", json=body).json()["id"]
 
 

@@ -38,6 +38,7 @@ class UploadRequest(Base):
     publish_at: Mapped[str]=mapped_column(String(64),default='')
     thumbnail_path: Mapped[str]=mapped_column(Text,default='')
     playlist_id: Mapped[str]=mapped_column(String(128),default='')
+    allow_duplicate: Mapped[bool]=mapped_column(Boolean,default=False)
     approval_status: Mapped[str]=mapped_column(String(24),default='pending')
     approval_phrase: Mapped[str]=mapped_column(String(64),default='')
     approved_by: Mapped[str]=mapped_column(String(160),default='')

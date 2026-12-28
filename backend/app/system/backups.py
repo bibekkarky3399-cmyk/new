@@ -21,8 +21,10 @@ def _db_path() -> Path:
 
 
 def path_for(name: str) -> Path:
+    if not NAME.match(name):  # before touching the disk: resolving a network path would contact that server
+        raise FileNotFoundError("Backup not found.")
     path = (settings.backup_path / name).resolve()
-    if not NAME.match(name) or path.parent != settings.backup_path or not path.is_file():
+    if path.parent != settings.backup_path or not path.is_file():
         raise FileNotFoundError("Backup not found.")
     return path
 

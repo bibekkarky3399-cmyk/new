@@ -28,7 +28,7 @@ def auth_status(request: Request):
 
 @router.post("/auth/login")
 def login(body: Login, request: Request, response: Response):
-    if security.rate_limited(f"login:{request.client.host if request.client else '-'}", 10):
+    if security.login_limited(request):
         raise HTTPException(429, "Too many attempts. Wait a minute and try again.")
     if not security.key_matches(body.key):
         audit("auth.login_failed", "owner")

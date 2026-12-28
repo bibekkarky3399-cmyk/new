@@ -17,6 +17,7 @@ from app.core.logging_config import request_id
 
 logger = logging.getLogger(__name__)
 EXEMPT_PATHS = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/publishing/oauth/callback"}
+LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 SESSION_COOKIE = "ytai_session"
 CSP = (
@@ -44,12 +45,21 @@ def key_matches(candidate: str) -> bool:
     return bool(candidate) and hmac.compare_digest(candidate.encode(), owner_key().encode())
 
 
+def presented_key(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    return bearer or request.headers.get("x-api-key", "").strip()
+
+
+def login_limited(request: Request) -> bool:
+    """Count one failed or attempted sign-in. Header keys and the login form share the same allowance."""
+    return rate_limited(f"login:{request.client.host if request.client else '-'}", 10)
+
+
 def is_authenticated(request: Request) -> bool:
     if not auth_enabled():
         return True
-    header = request.headers.get("authorization", "")
-    bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    if key_matches(bearer or request.headers.get("x-api-key", "").strip()):
+    if key_matches(presented_key(request)):
         return True
     cookie = request.cookies.get(SESSION_COOKIE, "")
     return bool(cookie) and hmac.compare_digest(cookie.encode(), session_token().encode())
@@ -90,15 +100,24 @@ def _reject(request: Request) -> JSONResponse | None:
         return JSONResponse(status_code=400, content={"detail": "Host not allowed. Add it to ALLOWED_HOSTS to serve this name."})
     if _is_remote(request) and not auth_enabled():
         return JSONResponse(status_code=403, content={"detail": "Remote access is disabled until YTAI_OWNER_API_KEY is configured."})
+    if _hostname(host) not in LOOPBACK_NAMES and not auth_enabled():
+        # A tunnel or proxy on this computer looks like a local client, but the name it is asked for gives it away.
+        return JSONResponse(status_code=403, content={"detail": "Set YTAI_OWNER_API_KEY before serving this app under another name."})
+    if auth_enabled() and (key := presented_key(request)) and not key_matches(key):
+        limited = login_limited(request)
+        if not limited:
+            from app.core.audit import audit
+            audit("auth.key_rejected", path)
+        return JSONResponse(status_code=429 if limited else 401, content={"detail": "Too many attempts. Wait a minute and try again." if limited else "Valid owner API key required."})
     if path.startswith("/api/") and rate_limited(f"api:{request.client.host if request.client else '-'}", settings.rate_limit_per_minute):
         return JSONResponse(status_code=429, content={"detail": "Too many requests. Slow down and retry."}, headers={"Retry-After": "10"})
+    if path.startswith("/api/") and path != "/api/publishing/oauth/callback" and request.headers.get("sec-fetch-site") == "cross-site" and request.headers.get("origin", "").rstrip("/") not in allowed_origins():
+        return JSONResponse(status_code=403, content={"detail": "Cross-site request rejected."})
     if method not in SAFE_METHODS:
         origin = request.headers.get("origin", "").strip().rstrip("/")
         same_origin = origin and urlsplit(origin).netloc.lower() == host.lower()
         if origin and not same_origin and origin not in allowed_origins():
             return JSONResponse(status_code=403, content={"detail": "Origin rejected by CSRF policy."})
-        if not origin and request.headers.get("sec-fetch-site") == "cross-site":
-            return JSONResponse(status_code=403, content={"detail": "Cross-site request rejected by CSRF policy."})
     protected = path.startswith("/api/") or path in ("/docs", "/redoc", "/openapi.json")
     if protected and method != "OPTIONS" and path not in EXEMPT_PATHS and not is_authenticated(request):
         return JSONResponse(status_code=401, content={"detail": "Valid owner API key required."})

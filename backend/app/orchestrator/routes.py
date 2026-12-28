@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.orchestration import WorkflowProject, WorkflowEvent, AgentRun, MemoryEntry
 from app.models.publishing import UploadRequest
-from app.models.production import ProductionProject, RenderJob
+from app.content import scripts
+from app.models.intelligence import NicheProfile
+from app.models.production import MediaAsset, ProductionProject, RenderJob
 from app.orchestrator.registry import AGENTS, AGENT_BY_ID, STAGES, STAGE_BY_ID
 from app.ai import gateway
 from app.core import app_settings
@@ -83,12 +85,18 @@ def run_agent(agent_id:str,body:AgentDispatchRequest,background:BackgroundTasks,
     dispatch(background,job)
     return {'run_id':run.id,'job_id':job.id,'status':'queued','agent_id':agent_id,'message':f"{agent['name']} is queued."}
 
+def saved_niche(db):
+    profile=db.query(NicheProfile).order_by(NicheProfile.id).first()
+    return (profile.name if profile else '').strip()
+
 @router.post('/workflows')
 def create_workflow(body:WorkflowCreateRequest,db:Session=Depends(get_db)):
     payload=body.model_dump()
     title=str(payload.get('title','')).strip()
     if not title: raise HTTPException(422,'Workflow title is required.')
-    row=WorkflowProject(title=title[:240],niche=str(payload.get('niche','US military history and operations'))[:240],source_idea_id=str(payload.get('source_idea_id',''))[:80],stages_json=_stage_list(),config_json={**app_settings.read('workflow').model_dump(),**body.config.model_dump(exclude_unset=True)},context_json={},run_state='idle')
+    niche=str(payload.get('niche') or '').strip() or saved_niche(db)
+    if len(niche)<2: raise HTTPException(422,'Enter the subject area of this channel, or save it under Settings first.')
+    row=WorkflowProject(title=title[:240],niche=niche[:200],source_idea_id=str(payload.get('source_idea_id',''))[:80],stages_json=_stage_list(),config_json={**app_settings.read('workflow').model_dump(),**body.config.model_dump(exclude_unset=True)},context_json={},run_state='idle')
     db.add(row); db.commit(); db.refresh(row)
     return _workflow_dict(row)
 
@@ -168,6 +176,8 @@ def decide(workflow_id:int,body:DecisionIn,background:BackgroundTasks,db:Session
     if body.action=='redo':
         if body.stage_id not in [s['id'] for s in row.stages_json if s['status']!='not_started']: raise HTTPException(409,'That stage has not run yet.')
         if any(s['id']=='youtube_publishing' and s['status'] in pipeline.DONE for s in row.stages_json) and body.stage_id not in ('analytics','learning'): raise HTTPException(409,'This video is already published. Create a new workflow for a new version.')
+        sent=db.get(UploadRequest,(row.context_json or {}).get('upload_id') or 0)
+        if sent and sent.upload_status in ('uploading','unknown'): raise HTTPException(409,f'Upload #{sent.id} may already be on YouTube. Check YouTube Studio and settle it under Publishing first.')
         db.add(WorkflowEvent(workflow_id=row.id,stage_id=body.stage_id,action='redo',actor=body.actor))
         pipeline.reset_from(db,row,body.stage_id)
     else:
@@ -184,6 +194,10 @@ def decide(workflow_id:int,body:DecisionIn,background:BackgroundTasks,db:Session
             if body.stage_id=='voice_generation':
                 project=db.get(ProductionProject,context.get('project_id'))
                 project.timeline_json={**project.timeline_json,'narration_approved':True}
+                asset=db.get(MediaAsset,int(stage['artifact_ref'] or 0))
+                if asset: asset.approved=True; asset.rights_basis+=f' Approved by {body.actor}.'
+            if body.stage_id=='script_generation':
+                context['approved_version_id']=scripts.latest(db,context['project_id']).id; row.context_json=context
             pipeline.set_stage(db,row,body.stage_id,'completed','approved',body.actor,notes=stage['notes'],approved_by=body.actor,approved_at=pipeline.now(),completed_at=pipeline.now())
     dispatch(background,pipeline.start(db,row)); db.refresh(row)
     return _workflow_dict(row)

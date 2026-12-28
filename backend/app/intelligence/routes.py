@@ -67,6 +67,8 @@ def delete_report(report_id: int, db: Session = Depends(get_db)):
 def generate_ideas(payload: IdeaRequest, db: Session = Depends(get_db)):
     report = db.get(ResearchReport, payload.report_id) if payload.report_id else None
     if payload.report_id and not report: raise HTTPException(status_code=404, detail="Research report not found")
+    payload.niche = payload.niche.strip() or seed_niche(db).name
+    if not payload.niche and not payload.topic_seed.strip(): raise HTTPException(status_code=422, detail="Enter a topic, or save your channel's subject under Settings first.")
     ideas = score_ideas(payload.niche, payload.topic_seed, payload.count, report)
     batch = IdeaBatch(niche=payload.niche, topic_seed=payload.topic_seed, ideas=ideas)
     db.add(batch); db.commit(); db.refresh(batch)

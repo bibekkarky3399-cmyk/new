@@ -14,6 +14,7 @@ class UploadCreateRequest(BaseModel):
     publish_at: str | None = None
     thumbnail_path: str | None = None
     playlist_id: str = ""
+    allow_duplicate: bool = False  # the owner wants a second copy of a video that was already sent
 
 
 class UploadApproveRequest(BaseModel):

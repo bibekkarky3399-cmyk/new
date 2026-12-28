@@ -7,7 +7,8 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routes import router
 from app.intelligence.routes import router as intelligence_router
 from app.production.routes import router as production_router
-from app.publishing.routes import router as publishing_router
+from app.production.engine import clean_partials
+from app.publishing.routes import router as publishing_router, sweep_interrupted
 from app.analytics.routes import router as analytics_router
 from app.orchestrator.routes import router as orchestrator_router
 from app.ai.routes import router as ai_router
@@ -27,6 +28,9 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     initialize_database()
     recover_stale_jobs()
+    sweep_interrupted()
+    if removed := clean_partials():
+        logger.info("Removed %s half-written media files from an earlier run.", removed)
     if settings.worker_enabled:
         worker.every_tick(automation.tick)
         worker.start()

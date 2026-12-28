@@ -17,7 +17,7 @@ os.environ.update({
     "CONFIG_DIR": str(SANDBOX / "config"),
     "LOG_DIR": str(SANDBOX / "logs"),
     "WORKER_ENABLED": "false",
-    "ALLOWED_HOSTS": "localhost,127.0.0.1,testserver",
+    "ALLOWED_HOSTS": "localhost,127.0.0.1",
     "RATE_LIMIT_PER_MINUTE": "100000",
 })
 for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "AGENT_PROVIDER", "AGENT_MODEL", "BRAVE_SEARCH_API_KEY", "YOUTUBE_API_KEY",
@@ -38,7 +38,7 @@ def _wipe():
 def client():
     _wipe()
     Base.metadata.create_all(bind=engine)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1") as test_client:
         yield test_client
     _wipe()
 

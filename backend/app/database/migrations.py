@@ -76,6 +76,13 @@ MIGRATIONS: list[tuple[str, str, list]] = [
             ("add_column", "youtube_oauth_states", "code_verifier", "VARCHAR(160) NOT NULL DEFAULT ''"),
         ],
     ),
+    (
+        "0006_platforms_and_safeguards",
+        "Duplicate-upload guard and per-platform video versions.",
+        [
+            ("add_column", "youtube_upload_requests", "allow_duplicate", "BOOLEAN NOT NULL DEFAULT 0"),
+        ],
+    ),
 ]
 
 

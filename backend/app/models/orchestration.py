@@ -12,7 +12,7 @@ class WorkflowProject(Base):
     __tablename__ = 'workflow_projects'
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[str] = mapped_column(String(240), nullable=False)
-    niche: Mapped[str] = mapped_column(String(240), default='US military history and operations')
+    niche: Mapped[str] = mapped_column(String(240), default='')
     source_idea_id: Mapped[str] = mapped_column(String(80), default='')
     status: Mapped[str] = mapped_column(String(30), default='active')
     stages_json: Mapped[list] = mapped_column(JSON, default=list)
