@@ -66,3 +66,7 @@ video.preview{width:100%;max-height:440px;background:#000;border-radius:8px}.sce
 .link-button { text-decoration: none; text-align: center; align-self: end; }
 .inline-date { background: #0d1728; border: 1px solid #33435f; border-radius: 7px; color: #e9effa; padding: 7px 9px; font: inherit; font-size: 13px; color-scheme: dark; }
 input[type="date"] { color-scheme: dark; }
+.source-row > .stage-actions { display: flex; }
+.stage-actions > .status-pill { text-transform: none; font-size: 13.5px; color: inherit; }
+.panel > label.script-approval input { width: auto; padding: 0; }
+@media (max-width: 640px) { .source-row > .stage-actions { flex: 0 1 auto; max-width: 100%; justify-content: flex-start; } }

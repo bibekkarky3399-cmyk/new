@@ -58,3 +58,10 @@ Added `/api/analytics` routes, `VideoPerformance`, `StrategyMemory` and `Analyti
 - Split the frontend into one file per page. Every page uses the backend's real state.
 - The app now runs as one process on port 8000. Added `install.ps1` and live restore. CI installs and runs the app on Windows.
 - A failed Google sign-in now returns to the app with a reason instead of a raw error page.
+
+## 2026-12-28: Version 2.2
+
+- A six-part council review of V2.1 confirmed 33 findings. All are fixed (`AUDIT_REPORT.md`, section 7), with regression tests in `test_safeguards.py`.
+- Added platform versions, posting kits, results by platform and the content plan (`backend/app/studio`).
+- Renders can fill a different shape with blurred edges or a crop, and use only some scenes with the matching narration.
+- Full backup and restore moved from PowerShell into `app/system/full_backup.py`. The scripts call it.

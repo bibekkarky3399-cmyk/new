@@ -36,6 +36,8 @@ const RunFields = ({ c, set }: { c: Row; set: (k: string, v: any) => void }) => 
 function Decision({ w, stage, act, update }: { w: Row; stage: Row; act: ReturnType<typeof useAction>; update: (p: Promise<Row>, ok?: string) => void }) {
   const c = w.context, base = `/api/orchestrator/workflows/${w.id}`
   const upload = useGet<Row[]>(stage.id === 'youtube_publishing' ? '/api/publishing/uploads' : null), item = upload.data?.find(u => String(u.id) === String(stage.artifact_ref))
+  // An approval can be withdrawn by the server, for example when it expires. Show the request as it is now.
+  useEffect(() => { if (upload.data && !act.busy) upload.reload() }, [stage.status, stage.notes, act.busy])
   const footage = useGet<Row[]>(stage.id === 'rights_verification' && c.project_id ? `/api/content/footage?project_id=${c.project_id}` : null)
   const seo = useGet<Row[]>(stage.id === 'human_approval' && c.project_id ? `/api/content/projects/${c.project_id}/seo` : null)
   const showVideo = ['quality_control', 'human_approval'].includes(stage.id) && c.render_id

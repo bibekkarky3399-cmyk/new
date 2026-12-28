@@ -97,7 +97,7 @@ To unpack and check a full backup without changing anything:
 .\scripts\restore.ps1 -BackupZip .\backups\YouTubeAIStudio-Backup-20260101-120000.zip
 ```
 
-To replace your live data, stop the app and add `-Apply`. The previous data is moved to `backups\before-restore-<time>`.
+To replace your live data, stop the app and add `-Apply`. The previous data is moved to `backups\before-restore-<time>`, and it is put back if the restore fails half-way. Folders that you moved in `.env` are found automatically, and a restore keeps this computer's locations.
 
 A full backup contains your keys. Keep it private. If the `config` folder is lost, saved API keys and the YouTube connection cannot be read, and you enter them again.
 

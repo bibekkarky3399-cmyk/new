@@ -135,6 +135,30 @@ The dashboard uses this API. With the app running, http://127.0.0.1:8000/docs sh
 | POST | `/api/publishing/preflight` | Preflight Check |
 | GET | `/api/publishing/analytics/revenue` | Analytics Revenue |
 
+## studio
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/studio/platforms` | Platforms |
+| DELETE | `/api/studio/platforms/{platform}/limits` | Reset Limits |
+| PUT | `/api/studio/platforms/{platform}/limits` | Set Limits |
+| GET | `/api/studio/versions` | List Versions |
+| POST | `/api/studio/versions` | Create Versions |
+| PATCH | `/api/studio/versions/{version_id}` | Edit Version |
+| DELETE | `/api/studio/versions/{version_id}` | Delete Version |
+| POST | `/api/studio/versions/{version_id}/render` | Render Version |
+| POST | `/api/studio/versions/{version_id}/approve` | Approve Version |
+| GET | `/api/studio/versions/{version_id}/kit` | Download Kit |
+| POST | `/api/studio/versions/{version_id}/youtube-upload` | Youtube Upload |
+| POST | `/api/studio/versions/{version_id}/posted` | Posted |
+| PUT | `/api/studio/versions/{version_id}/views` | Set Views |
+| GET | `/api/studio/results` | Results |
+| GET | `/api/studio/plan` | List Plan |
+| POST | `/api/studio/plan` | Add To Plan |
+| PATCH | `/api/studio/plan/{entry_id}` | Edit Plan |
+| DELETE | `/api/studio/plan/{entry_id}` | Delete Plan |
+| POST | `/api/studio/plan/{entry_id}/start` | Start Plan |
+
 ## analytics
 
 | Method | Path | Purpose |

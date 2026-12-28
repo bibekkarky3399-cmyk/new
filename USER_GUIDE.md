@@ -28,9 +28,24 @@
 
 You can pause, cancel and resume. **Redo** runs a stage again and clears the stages after it. Finished work is kept after a crash or restart.
 
+## Make versions for other platforms
+
+1. Open **Platforms**, choose a project, tick the platforms and press **Create**. You can also tick them in a workflow's options, and the workflow then prepares them for you.
+2. Edit the scenes, title, text, hashtags and shape, or press **Choose scenes and write the text with AI**.
+3. Press **Render**, watch the result and approve it. Any later change withdraws the approval.
+4. YouTube and Shorts: press **Prepare the YouTube upload**, then approve it under **Publishing**.
+   TikTok, Instagram, Facebook and X: download the kit, post it yourself and enter the link.
+5. Enter views and earnings later. **Results** adds them up by platform.
+
+Credits that a footage licence requires are added to every post and cannot be edited out.
+
+## Plan many videos
+
+Open **Content plan** and enter one topic per line, or insert saved ideas. Choose the first date and the days between videos. Start each topic yourself, or turn on **Automatic starting** and set its limits. It is off at first, because every video uses your AI budget. Each video still waits for your approvals.
+
 ## Work without a workflow
 
-Every step has its own page, and they share the same projects: Research, Ideas, Scripts, Fact-check, Footage, Production, Publishing and Analytics. Pages with an agent button show the run's status, cost and result.
+Every step has its own page, and they share the same projects: Research, Ideas, Scripts, Fact-check, Footage, Production, Publishing, Platforms and Analytics. Pages with an agent button show the run's status, cost and result.
 
 ## Status words
 

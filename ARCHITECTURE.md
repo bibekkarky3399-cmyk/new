@@ -19,8 +19,9 @@ Browser (React) -> FastAPI -> services -> SQLite
 | `content` | Script versions, claims, footage candidates, metadata |
 | `production` | Assets, timeline, rendering, subtitles, voice, thumbnails, quality checks |
 | `publishing` | Google sign-in, uploads, playlists, business records |
+| `studio` | Platform rules, platform versions and export, content plan and its automatic start |
 | `analytics` | Sync, import, comparisons, reports |
-| `system` | Backups, resource readings, automation |
+| `system` | Backups (database only, and `full_backup` for the scripts), resource readings, automation |
 | `database` | Session handling and migrations |
 
 ## Frontend, `frontend/src`
@@ -36,6 +37,8 @@ Browser (React) -> FastAPI -> services -> SQLite
 **Agents.** Each has an input schema, an output schema and a list of allowed tools. Using another tool raises an error. Agents never approve rights, releases or uploads.
 
 **Workflow.** A stage finishes only when its artifact exists. A missing input gives "blocked" with a reason. Approvals need the exact phrase and a name, and the upload approval is tied to the file's hash.
+
+**Platform versions.** A version stores choices, not a copy of the video. Rendering takes a snapshot of them, and the version's state is worked out from that render, the approval and the post. A changed choice therefore shows as "render again" and withdraws the approval. YouTube versions become normal upload requests with their own approval.
 
 **Security.** Loopback only by default. Remote requests are refused until an owner key is set. The app checks the host name, the request's origin and the request rate, and writes an audit log. Keys are encrypted with a key file in `config/` and removed from logs. Web fetches cannot reach private addresses. File access stays inside the storage folder, and programs are started without a shell.
 

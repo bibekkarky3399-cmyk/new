@@ -29,7 +29,7 @@ The uploaded application could not start. The folder `backend/app/production/` w
 | Search box and notification bell did nothing | Removed |
 | "AI" ideas came from title templates with constant scores | Real idea agent. Templates remain, labelled as templates |
 | Next-batch report gave the same advice whatever the data said | Built from stored results, or says there is too little data |
-| Military history was built into generic logic | Uses your channel profile |
+| Military history was built into generic logic | Uses your channel profile. A list of military archives remains as an optional starting point under Research |
 | Missing analytics figures were stored as 0 | Stored as unknown and shown as "Not available" |
 
 ## 3. Placeholder only
@@ -56,7 +56,23 @@ Data entry and storage, approval phrases, rights approval, upload file hashing, 
 ## 6. Unnecessary complexity
 
 - One 86 KB frontend file held nearly every page. It is now one file per page with shared parts.
-- Ten documents gave three different version numbers and contradicted the code. They now describe V2.1.
+- Ten documents gave three different version numbers and contradicted the code. They were rewritten for V2.1.
+
+## 7. Council review of V2.1
+
+Six reviewers with separate topics read V2.1 on 28 December 2026. Each finding was checked against the code, and 33 were confirmed. All are fixed in V2.2. The most important ones:
+
+| Finding in V2.1 | V2.2 |
+|---|---|
+| The same file could be uploaded twice through two requests | Refused unless you allow a second copy |
+| Rights withdrawn after a render did not stop the upload | Checked again at approval and at upload |
+| "Redo" of an AI stage returned the cached answer | Redo asks the model again |
+| Failed and cancelled model calls were not counted toward limits | Counted |
+| Models with an unknown price avoided the dollar limit | Refused unless you allow them |
+| The backup scripts ignored folders moved in `.env` | They use the app's own settings |
+| Reloading a page could overwrite unsaved timeline or script edits | Unsaved edits are kept |
+| A page stopped refreshing after the same error twice | It keeps trying |
+| The upgrade test did not use the real old schema | It uses the schema of the original upload |
 
 ## Order of work, by effect
 
