@@ -6,7 +6,7 @@ What the uploaded code did before any change, found by reading every file and ru
 
 The uploaded application could not start. The folder `backend/app/production/` was missing from the zip, although `main.py`, the tests and other modules import it. Because of that, 0 tests could be collected. The rest was a well-guarded record keeper with no working AI: the agents and the 20-stage workflow only stored status.
 
-> **Check this:** the production module in V2.1 was rebuilt from the code that calls it, from the tests and from the sample media. If you still have the original folder, compare the two.
+> The production module in V2.1 was rebuilt from the code that calls it, from the tests and from the sample media. The owner confirmed on 28 December 2026 that the rebuilt module is the one to use.
 
 ## 1. Broken
 
