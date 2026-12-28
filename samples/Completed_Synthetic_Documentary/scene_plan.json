@@ -1,0 +1,17 @@
+{
+  "project_title": "Documentary Production Engine — Synthetic Pipeline Demonstration",
+  "format": "landscape",
+  "resolution": [1920, 1080],
+  "duration_seconds": 60,
+  "script_approved": true,
+  "scenes": [
+    {"order": 1, "asset": "archive_field_report.mp4", "duration_seconds": 15, "transition": "cut", "rights_status": "permission_granted"},
+    {"order": 2, "asset": "command_map.mp4", "duration_seconds": 15, "transition": "cut", "rights_status": "permission_granted"},
+    {"order": 3, "asset": "historical_timeline.mp4", "duration_seconds": 15, "transition": "cut", "rights_status": "permission_granted"},
+    {"order": 4, "asset": "evidence_review.mp4", "duration_seconds": 15, "transition": "cut", "rights_status": "permission_granted"}
+  ],
+  "narration": "demo_narration.mp3",
+  "ambient_audio": "demo_ambient.mp3",
+  "subtitles": "embedded mov_text subtitle stream",
+  "output": "storage/exports/Documentary_Production_Engine_Long-form_Sample_landscape_1.mp4"
+}

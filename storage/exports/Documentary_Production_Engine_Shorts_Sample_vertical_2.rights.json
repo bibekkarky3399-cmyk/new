@@ -1,0 +1,53 @@
+{
+  "project": "Documentary Production Engine \u2014 Shorts Sample",
+  "output": "Documentary_Production_Engine_Shorts_Sample_vertical_2.mp4",
+  "rendered_at": "2026-12-24T23:14:05.870887+00:00",
+  "validation": {
+    "file_exists": true,
+    "file_size_bytes": 783830,
+    "duration_seconds": 30.0,
+    "video_codec": "h264",
+    "width": 1080,
+    "height": 1920,
+    "has_video": true,
+    "has_audio": true,
+    "has_subtitles": true,
+    "expected_dimensions": [
+      1080,
+      1920
+    ],
+    "passed": true
+  },
+  "assets": [
+    {
+      "name": "Synthetic vertical field report",
+      "media_path": "media/archive_field_report_vertical.mp4",
+      "source_url": "",
+      "rights_status": "permission_granted",
+      "rights_basis": "Original synthetic test media generated locally for this software demonstration. No third-party footage, music or recordings.",
+      "attribution": "YouTube AI Studio demo asset \u2014 generated locally; no external attribution required."
+    },
+    {
+      "name": "Synthetic vertical timeline",
+      "media_path": "media/historical_timeline_vertical.mp4",
+      "source_url": "",
+      "rights_status": "permission_granted",
+      "rights_basis": "Original synthetic test media generated locally for this software demonstration. No third-party footage, music or recordings.",
+      "attribution": "YouTube AI Studio demo asset \u2014 generated locally; no external attribution required."
+    }
+  ],
+  "audio_assets": [
+    {
+      "media_path": "media/demo_narration.mp3",
+      "approved": true,
+      "rights_status": "permission_granted",
+      "attribution": "YouTube AI Studio demo asset \u2014 generated locally; no external attribution required."
+    },
+    {
+      "media_path": "media/demo_ambient.mp3",
+      "approved": true,
+      "rights_status": "permission_granted",
+      "attribution": "YouTube AI Studio demo asset \u2014 generated locally; no external attribution required."
+    }
+  ]
+}

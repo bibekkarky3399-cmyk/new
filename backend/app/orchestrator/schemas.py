@@ -1,0 +1,34 @@
+from typing import Any
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class WorkflowCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    title: str = ""
+    niche: str = "US military history and operations"
+    source_idea_id: str = ""
+
+
+class StageUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    status: str = ""
+    approval_phrase: str | None = None
+    approved_by: str | None = None
+    actor: str | None = None
+    artifact_ref: str = ""
+    notes: str = ""
+
+
+class AgentDispatchRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    workflow_id: int | None = None
+    input: dict[str, Any] = Field(default_factory=dict)
+
+
+class MemoryWriteRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    category: str = "general"
+    key: str = ""
+    value: str = ""
+    source: str = "owner"
+    confidence: float = 1.0
