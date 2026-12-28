@@ -13,3 +13,6 @@ from app.models.orchestration import WorkflowProject, WorkflowEvent, AgentRun, M
 __all__ += ["WorkflowProject", "WorkflowEvent", "AgentRun", "MemoryEntry"]
 from app.models.jobs import DurableJob
 __all__ += ["DurableJob"]
+from app.models.jobs import JobLog
+from app.models.system import AppSetting, AuditLog
+__all__ += ["JobLog", "AppSetting", "AuditLog"]

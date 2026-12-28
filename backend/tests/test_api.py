@@ -616,11 +616,11 @@ def test_security_middleware_headers_auth_and_csrf(client, monkeypatch):
 
 
 def test_schema_migrations_are_tracked_and_idempotent(client):
-    from app.database.migrations import run_migrations, get_schema_version
+    from app.database.migrations import MIGRATIONS, run_migrations, get_schema_version
     from app.database.session import engine
     info = get_schema_version(engine)
     assert info['applied_count'] >= 3
-    assert info['current_version'] == '0003_durable_jobs_index'
+    assert info['current_version'] == MIGRATIONS[-1][0]
     assert run_migrations(engine) == []
 
 

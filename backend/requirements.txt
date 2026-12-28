@@ -1,19 +1,20 @@
-# Backend versions verified together in the build container (Python 3.13).
-# Target Windows runtime is Python 3.12; owner-side install/acceptance is still required.
+# Runtime dependencies. Target runtime: Python 3.12+ on Windows 11.
 fastapi==0.128.2
 uvicorn[standard]==0.48.0
 SQLAlchemy==2.0.50
 pydantic-settings==2.14.1
 python-dotenv==1.2.2
+python-multipart==0.0.37
 httpx==0.28.1
-pytest==9.0.2
+psutil==7.2.2
+pillow==13.0.0
+cryptography>=43,<47
+anthropic>=1.0,<2
 
-# Optional narration provider
+# Free online narration (Microsoft Edge voices)
 edge-tts>=7.0,<8.0
 
-# Optional Google OAuth / YouTube Data + Analytics API integration
-# Install these on the owner machine before connecting a channel.
+# YouTube Data + Analytics APIs
 google-api-python-client>=2.150,<3
 google-auth-oauthlib>=1.2,<2
 google-auth-httplib2>=0.2,<1
-cryptography>=43,<47

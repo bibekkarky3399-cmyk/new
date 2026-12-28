@@ -10,6 +10,7 @@ from app.publishing.routes import router as publishing_router
 from app.analytics.routes import router as analytics_router
 from app.orchestrator.routes import router as orchestrator_router
 from app.config import settings
+from app.core.job_queue import recover_stale_jobs, worker
 from app.core.logging_config import configure_logging
 from app.core.security import SecurityMiddleware
 from app.database.session import initialize_database
@@ -20,12 +21,12 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_database()
-    from app.core.job_queue import recover_stale_jobs
-    recovered = recover_stale_jobs()
-    if recovered:
-        logger.warning("Re-queued %d interrupted background job(s).", recovered)
+    recover_stale_jobs()
+    if settings.worker_enabled:
+        worker.start()
     logger.info("Application startup complete.")
     yield
+    worker.stop()
     logger.info("Application shutdown complete.")
 
 app = FastAPI(

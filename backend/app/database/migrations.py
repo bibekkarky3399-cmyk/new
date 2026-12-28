@@ -1,13 +1,20 @@
 from __future__ import annotations
 import logging
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
-from sqlalchemy import text
+from pathlib import Path
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 # Ordered, idempotent schema migrations tracked in schema_migrations.
-MIGRATIONS: list[tuple[str, str, list[str]]] = [
+# A statement is SQL, or an ("add_column", table, column, ddl) tuple that is skipped when the
+# column already exists (new databases get current columns from SQLAlchemy metadata).
+# Never edit a released entry; append a new one.
+MIGRATIONS: list[tuple[str, str, list]] = [
     (
         "0001_initial_baseline",
         "Record baseline schema created by SQLAlchemy metadata.",
@@ -30,7 +37,47 @@ MIGRATIONS: list[tuple[str, str, list[str]]] = [
             "CREATE INDEX IF NOT EXISTS ix_durable_jobs_status_created ON durable_jobs (status, created_at)",
         ],
     ),
+    (
+        "0004_durable_worker",
+        "Lanes, backoff, heartbeats, progress, checkpoints, idempotency and cancellation for jobs.",
+        [
+            ("add_column", "durable_jobs", "lane", "VARCHAR(20) NOT NULL DEFAULT 'general'"),
+            ("add_column", "durable_jobs", "run_after", "DATETIME"),
+            ("add_column", "durable_jobs", "heartbeat_at", "DATETIME"),
+            ("add_column", "durable_jobs", "progress", "INTEGER"),
+            ("add_column", "durable_jobs", "message", "TEXT NOT NULL DEFAULT ''"),
+            ("add_column", "durable_jobs", "checkpoint_json", "JSON NOT NULL DEFAULT '{}'"),
+            ("add_column", "durable_jobs", "idempotency_key", "VARCHAR(160)"),
+            ("add_column", "durable_jobs", "cancel_requested", "BOOLEAN NOT NULL DEFAULT 0"),
+            "UPDATE durable_jobs SET lane='media' WHERE job_type='production_render'",
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_durable_jobs_active_key ON durable_jobs (idempotency_key) "
+            "WHERE idempotency_key IS NOT NULL AND status IN ('queued','running')",
+        ],
+    ),
 ]
+
+
+def _pending(engine: Engine) -> list[str]:
+    tables = set(inspect(engine).get_table_names())
+    if not tables:
+        return []  # brand-new database, nothing to protect
+    applied = set()
+    if "schema_migrations" in tables:
+        with engine.connect() as conn:
+            applied = {row[0] for row in conn.execute(text("SELECT version FROM schema_migrations"))}
+    return [m[0] for m in MIGRATIONS if m[0] not in applied]
+
+
+def backup_before_upgrade(engine: Engine) -> Path | None:
+    """Snapshot an existing database before changing its schema."""
+    if not _pending(engine) or "projects" not in inspect(engine).get_table_names():
+        return None
+    settings.backup_path.mkdir(parents=True, exist_ok=True)
+    target = settings.backup_path / f"pre-migration-{datetime.now():%Y%m%d-%H%M%S}.db"
+    with closing(sqlite3.connect(engine.url.database)) as src, closing(sqlite3.connect(target)) as dst:
+        src.backup(dst)
+    logger.info("Saved pre-migration database snapshot to %s", target)
+    return target
 
 
 def run_migrations(engine: Engine) -> list[str]:
@@ -49,6 +96,11 @@ def run_migrations(engine: Engine) -> list[str]:
             if version in existing:
                 continue
             for stmt in statements:
+                if isinstance(stmt, tuple):
+                    _, table, column, ddl = stmt
+                    if column in {c["name"] for c in inspect(conn).get_columns(table)}:
+                        continue
+                    stmt = f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"
                 conn.execute(text(stmt))
             conn.execute(
                 text(
@@ -72,4 +124,5 @@ def get_schema_version(engine: Engine) -> dict:
             "migrations": [{"version": r[0], "description": r[1], "applied_at": r[2]} for r in rows],
         }
     except Exception:
+        logger.exception("Could not read schema version")
         return {"current_version": "unversioned", "applied_count": 0, "migrations": []}
