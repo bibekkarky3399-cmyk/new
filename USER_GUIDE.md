@@ -20,13 +20,35 @@
 | Voice | Listen and approve |
 | Quality | Watch the video, read the checks, and approve |
 | Release | Check title, description and thumbnail, and approve |
-| Upload | Type the phrase for this exact file. Public videos need a stricter phrase |
+| Upload | Say whether it shows realistic AI-made or altered scenes, tick each open item, and type the phrase for this exact file. Public videos need a stricter phrase |
 
 "Fewer stops" mode skips the idea, script and voice stops. The others always stay.
 
 3. After the upload, the workflow waits at Analytics until YouTube has figures. Press **Try again** a few days later.
 
 You can pause, cancel and resume. **Redo** runs a stage again and clears the stages after it. Finished work is kept after a crash or restart.
+
+## Use the studios
+
+| Page | Use it to |
+|---|---|
+| Strategy | Collect topics with evidence, compare them, and set your content pillars |
+| Voice | Record sentence by sentence. A changed sentence is the only one recorded again. Write `[pause 0.8]` for a pause |
+| Images | Generate or edit pictures. Each edit is a new version |
+| Animation | Start from a template, change text, colours and timing, then render |
+| Video editor | Arrange scenes, split, add text, sounds and music, and render. **Draft preview** is quick |
+| Thumbnails | Design and measure readability, also at phone size |
+| Library | Keep the source, creator and licence of each file. Generated pictures stay unapproved until you check them |
+| SEO | Check title, description and tags against the script |
+| Compliance | Follow your progress and check a project before you render or upload |
+
+## Build your own workflow
+
+Open **Automation**, choose a starting point, and add, remove or reorder steps. A step can have retries or a condition. Start it yourself, or give it a schedule and turn on scheduled starts. Rights, quality, release and upload approvals stay when the workflow publishes.
+
+## Undo a deletion
+
+Deleted items go to **Storage > Trash**. Restore them there, or erase them for good.
 
 ## Make versions for other platforms
 
@@ -45,7 +67,7 @@ Open **Content plan** and enter one topic per line, or insert saved ideas. Choos
 
 ## Work without a workflow
 
-Every step has its own page, and they share the same projects: Research, Ideas, Scripts, Fact-check, Footage, Production, Publishing, Platforms and Analytics. Pages with an agent button show the run's status, cost and result.
+Every step has its own page, and they share the same projects: Research, Ideas, Scripts, Fact-check, Footage, Video editor, Publishing, Platforms and Analytics. Pages with an agent button show the run's status, cost and result.
 
 ## Status words
 

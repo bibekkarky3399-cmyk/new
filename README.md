@@ -1,4 +1,4 @@
-# YouTube AI Studio 2.2
+# YouTube AI Studio 3.0
 
 A local-first studio that takes a video from topic to upload, prepares versions for other platforms, and learns from the results. It runs on your own Windows computer, and nothing is published without your approval.
 
@@ -15,7 +15,10 @@ The app opens at http://127.0.0.1:8000. Then open **AI providers** and connect a
 - **Research** with sources, word-for-word quotes and conflicts between sources
 - **Ideas, scripts and fact-checks** written by agents and checked by code
 - **Footage** from open archives, with licence records and your rights decision
-- **Voice, video, thumbnails and metadata** made on your computer with FFmpeg
+- **Studios** for voice, pictures, 2D and 3D animation, thumbnails and video editing
+- **Compliance** with Partner Program progress, dated policies and eight checks before an upload
+- **Your own workflows,** built from steps, with approvals and schedules
+- **SEO report** on titles, descriptions and thumbnails, without an invented score
 - **Upload** to YouTube after you approve the exact file
 - **Platform versions** for YouTube Shorts, TikTok, Instagram, Facebook and X, each with its own scenes, shape and text
 - **Content plan** that queues many topics and can start them automatically within your limits
@@ -33,11 +36,15 @@ The app helps you make, check and track videos. It cannot promise views, accepta
 
 | File | Content |
 |---|---|
-| `INSTALLATION.md` | Installation, AI providers, Google sign-in, updates |
+| `DEPLOYMENT_GUIDE.md` | Installation, updates, backup and recovery |
+| `API_INTEGRATIONS.md` | AI, YouTube, pictures, voices and optional keys |
 | `USER_GUIDE.md` | Making a video, step by step |
-| `PROJECT_STATUS.md` | Every feature with its verification status, and readiness |
-| `KNOWN_LIMITATIONS.md` | What it cannot do |
+| `MONETIZATION_COMPLIANCE.md` | Thresholds, Nepal, and the checks |
+| `FEATURE_INVENTORY.md` | Every feature with its verification status |
+| `PROJECT_STATUS.md` | Readiness, and what to check first |
+| `KNOWN_ISSUES.md` | What it cannot do |
 | `TEST_REPORT.md` | What was tested, and how |
+| `IMPLEMENTATION_ROADMAP.md` | What is done and what comes next |
 | `ARCHITECTURE.md` | How it is built, and database migrations |
 | `API_DOCUMENTATION.md` | HTTP endpoints |
 | `AUDIT_REPORT.md` | What V2.0 RC really did |

@@ -7,51 +7,23 @@ The dashboard uses this API. With the app running, http://127.0.0.1:8000/docs sh
 - Slow work returns a job or run ID at once. Read its state from `/api/system/jobs/{id}` or `/api/orchestrator/agents/runs/{id}`.
 - `agents/{id}/dispatch` only prepares a task packet. `agents/{id}/run` does the work.
 
-## health
+
+## general
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | Health |
-
-## system
-
-| Method | Path | Purpose |
-|---|---|---|
 | GET | `/api/system/readiness` | System Readiness |
 | GET | `/api/system/jobs` | List System Jobs |
 | POST | `/api/system/jobs/{job_id}/retry` | Retry System Job |
 | POST | `/api/system/jobs/{job_id}/cancel` | Cancel System Job |
-| GET | `/api/system/resources` | Resources |
-| GET | `/api/system/jobs/{job_id}` | Job Detail |
-| GET | `/api/system/audit` | Audit Log |
-| GET | `/api/system/backups` | List Backups |
-| POST | `/api/system/backups` | Create Backup |
-| GET | `/api/system/backups/{name}/verify` | Verify Backup |
-| GET | `/api/system/backups/{name}/download` | Download Backup |
-| DELETE | `/api/system/backups/{name}` | Delete Backup |
-| POST | `/api/system/backups/{name}/restore` | Restore Backup |
-
-## dashboard
-
-| Method | Path | Purpose |
-|---|---|---|
 | GET | `/api/dashboard/summary` | Dashboard Summary |
-
-## projects
-
-| Method | Path | Purpose |
-|---|---|---|
 | GET | `/api/projects` | List Projects |
 | POST | `/api/projects` | Create Project |
 | DELETE | `/api/projects/{project_id}` | Delete Project |
-
-## tasks
-
-| Method | Path | Purpose |
-|---|---|---|
 | GET | `/api/tasks` | List Tasks |
 
-## intelligence
+## Audience & Research Intelligence
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -84,6 +56,7 @@ The dashboard uses this API. With the app running, http://127.0.0.1:8000/docs sh
 | POST | `/api/production/projects` | Create Project |
 | GET | `/api/production/projects/{project_id}` | Get Project |
 | DELETE | `/api/production/projects/{project_id}` | Delete Project |
+| PATCH | `/api/production/projects/{project_id}` | Edit Project |
 | PUT | `/api/production/projects/{project_id}/timeline` | Save Timeline |
 | POST | `/api/production/projects/{project_id}/render` | Start Render |
 | POST | `/api/production/projects/{project_id}/subtitles/preview` | Preview Subtitles |
@@ -96,8 +69,10 @@ The dashboard uses this API. With the app running, http://127.0.0.1:8000/docs sh
 | POST | `/api/production/assets` | Create Asset |
 | POST | `/api/production/assets/upload` | Upload Asset |
 | POST | `/api/production/assets/{asset_id}/approve` | Approve Asset |
-| POST | `/api/production/assets/{asset_id}/revoke` | Revoke Asset |
+| PATCH | `/api/production/assets/{asset_id}` | Complete the rights record of a file. A change that makes it unusable withdraws nothing silently: the reason is shown. |
 | DELETE | `/api/production/assets/{asset_id}` | Delete Asset |
+| POST | `/api/production/projects/{project_id}/duplicate` | Duplicate Project |
+| POST | `/api/production/assets/{asset_id}/revoke` | Revoke Asset |
 | GET | `/api/production/assets/{asset_id}/file` | Asset File |
 | POST | `/api/production/tts/synthesize` | Synthesize |
 | POST | `/api/production/thumbnails` | Create Thumbnail |
@@ -109,13 +84,18 @@ The dashboard uses this API. With the app running, http://127.0.0.1:8000/docs sh
 | GET | `/api/publishing/status` | Publishing Status |
 | GET | `/api/publishing/oauth/start` | Oauth Start |
 | GET | `/api/publishing/oauth/callback` | Oauth Callback |
-| POST | `/api/publishing/oauth/disconnect` | Disconnect |
+| POST | `/api/publishing/oauth/disconnect` | Sign out of the channel in use. Other saved channels keep their sign-in. |
 | GET | `/api/publishing/channels` | Channels |
 | GET | `/api/publishing/uploads` | List Uploads |
 | POST | `/api/publishing/uploads` | Create Upload |
+| PATCH | `/api/publishing/uploads/{upload_id}` | Edit Upload |
+| DELETE | `/api/publishing/uploads/{upload_id}` | Delete Upload |
 | POST | `/api/publishing/uploads/{upload_id}/approve` | Approve Upload |
 | POST | `/api/publishing/uploads/{upload_id}/upload` | Upload Video |
-| DELETE | `/api/publishing/uploads/{upload_id}` | Delete Upload |
+| POST | `/api/publishing/uploads/{upload_id}/resume` | Continue the same YouTube upload session after an interruption. Nothing is sent twice. |
+| GET | `/api/publishing/videos/{video_id}` | The current title, text and visibility of a video on the connected channel. |
+| PUT | `/api/publishing/videos/{video_id}` | Edit Video |
+| POST | `/api/publishing/channels/{channel_id}/select` | Select Channel |
 | POST | `/api/publishing/uploads/{upload_id}/reconcile` | Reconcile Upload |
 | GET | `/api/publishing/quota` | Quota |
 | GET | `/api/publishing/playlists` | Playlists |
@@ -135,31 +115,7 @@ The dashboard uses this API. With the app running, http://127.0.0.1:8000/docs sh
 | POST | `/api/publishing/preflight` | Preflight Check |
 | GET | `/api/publishing/analytics/revenue` | Analytics Revenue |
 
-## studio
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/studio/platforms` | Platforms |
-| DELETE | `/api/studio/platforms/{platform}/limits` | Reset Limits |
-| PUT | `/api/studio/platforms/{platform}/limits` | Set Limits |
-| GET | `/api/studio/versions` | List Versions |
-| POST | `/api/studio/versions` | Create Versions |
-| PATCH | `/api/studio/versions/{version_id}` | Edit Version |
-| DELETE | `/api/studio/versions/{version_id}` | Delete Version |
-| POST | `/api/studio/versions/{version_id}/render` | Render Version |
-| POST | `/api/studio/versions/{version_id}/approve` | Approve Version |
-| GET | `/api/studio/versions/{version_id}/kit` | Download Kit |
-| POST | `/api/studio/versions/{version_id}/youtube-upload` | Youtube Upload |
-| POST | `/api/studio/versions/{version_id}/posted` | Posted |
-| PUT | `/api/studio/versions/{version_id}/views` | Set Views |
-| GET | `/api/studio/results` | Results |
-| GET | `/api/studio/plan` | List Plan |
-| POST | `/api/studio/plan` | Add To Plan |
-| PATCH | `/api/studio/plan/{entry_id}` | Edit Plan |
-| DELETE | `/api/studio/plan/{entry_id}` | Delete Plan |
-| POST | `/api/studio/plan/{entry_id}/start` | Start Plan |
-
-## analytics
+## analytics-learning
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -238,17 +194,151 @@ The dashboard uses this API. With the app running, http://127.0.0.1:8000/docs sh
 | GET | `/api/content/projects/{project_id}/seo` | List Seo |
 | POST | `/api/content/projects/{project_id}/seo` | Save Seo |
 
-## auth
+## system
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/auth/status` | Auth Status |
 | POST | `/api/auth/login` | Login |
 | POST | `/api/auth/logout` | Logout |
+| GET | `/api/settings/{name}` | Read Settings |
+| PUT | `/api/settings/{name}` | Write Settings |
+| GET | `/api/system/resources` | Resources |
+| GET | `/api/system/jobs/{job_id}` | Job Detail |
+| GET | `/api/system/audit` | Audit Log |
+| GET | `/api/system/backups` | List Backups |
+| POST | `/api/system/backups` | Create Backup |
+| GET | `/api/system/backups/{name}/verify` | Verify Backup |
+| GET | `/api/system/backups/{name}/download` | Download Backup |
+| DELETE | `/api/system/backups/{name}` | Delete Backup |
+| POST | `/api/system/backups/{name}/restore` | Restore Backup |
 
-## settings
+## studio
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/settings/{name}` | Read Settings |
-| PUT | `/api/settings/{name}` | Write Settings |
+| GET | `/api/studio/platforms` | Platforms |
+| DELETE | `/api/studio/platforms/{platform}/limits` | Reset Limits |
+| PUT | `/api/studio/platforms/{platform}/limits` | Set Limits |
+| GET | `/api/studio/versions` | List Versions |
+| POST | `/api/studio/versions` | Create Versions |
+| PATCH | `/api/studio/versions/{version_id}` | Edit Version |
+| DELETE | `/api/studio/versions/{version_id}` | Delete Version |
+| POST | `/api/studio/versions/{version_id}/render` | Render Version |
+| POST | `/api/studio/versions/{version_id}/approve` | Approve Version |
+| GET | `/api/studio/versions/{version_id}/kit` | Download Kit |
+| POST | `/api/studio/versions/{version_id}/youtube-upload` | Youtube Upload |
+| POST | `/api/studio/versions/{version_id}/posted` | Posted |
+| PUT | `/api/studio/versions/{version_id}/views` | Set Views |
+| GET | `/api/studio/results` | Results |
+| GET | `/api/studio/plan` | List Plan |
+| POST | `/api/studio/plan` | Add To Plan |
+| PATCH | `/api/studio/plan/{entry_id}` | Edit Plan |
+| DELETE | `/api/studio/plan/{entry_id}` | Delete Plan |
+| POST | `/api/studio/plan/{entry_id}/start` | Start Plan |
+
+## compliance
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/compliance/ypp` | Ypp Tracker |
+| POST | `/api/compliance/ypp/fetch` | Ypp Fetch |
+| GET | `/api/compliance/policies` | List Policies |
+| POST | `/api/compliance/policies/check` | Check Policies |
+| POST | `/api/compliance/policies/{key}/confirm` | Confirm Policy |
+| POST | `/api/compliance/preview` | Check a project before anything is rendered or queued. Nothing is stored. |
+| GET | `/api/compliance/uploads/{upload_id}` | Upload Report |
+| GET | `/api/compliance/reports` | Reports |
+
+## growth
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/growth/opportunities` | List Opportunities |
+| POST | `/api/growth/opportunities` | The owner's own idea. It has no evidence, and says so. |
+| PATCH | `/api/growth/opportunities/{oid}` | Edit Opportunity |
+| DELETE | `/api/growth/opportunities/{oid}` | Delete Opportunity |
+| POST | `/api/growth/opportunities/{oid}/plan` | Plan Opportunity |
+| GET | `/api/growth/opportunities/export` | Export Opportunities |
+| POST | `/api/growth/seo/report` | Checks that can be measured from the text. This is not a ranking score; YouTube publishes none. |
+| GET | `/api/growth/insights` | What the stored numbers show. Each statement carries its sample size; small samples are called small. |
+| GET | `/api/growth/seo/{project_id}/latest` | Latest Seo |
+
+## automation
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/automation/options` | Options |
+| GET | `/api/automation/templates` | List Templates |
+| POST | `/api/automation/templates` | Create Template |
+| PUT | `/api/automation/templates/{template_id}` | Running workflows keep the steps they started with. |
+| DELETE | `/api/automation/templates/{template_id}` | Delete Template |
+| POST | `/api/automation/templates/{template_id}/duplicate` | Duplicate Template |
+| POST | `/api/automation/templates/{template_id}/start` | Start Template |
+
+## creative studios
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/create/services` | List Services |
+| POST | `/api/create/services` | Add Service |
+| PUT | `/api/create/services/{service_id}` | Edit Service |
+| DELETE | `/api/create/services/{service_id}` | Delete Service |
+| POST | `/api/create/services/{service_id}/test` | Test Service |
+| GET | `/api/create/voice/voices` | List Voices |
+| POST | `/api/create/voice/preview` | Preview Voice |
+| GET | `/api/create/voice/tracks` | List Tracks |
+| POST | `/api/create/voice/tracks` | Create Track |
+| GET | `/api/create/voice/tracks/{track_id}` | Get Track |
+| PATCH | `/api/create/voice/tracks/{track_id}` | Edit Track |
+| DELETE | `/api/create/voice/tracks/{track_id}` | Delete Track |
+| PUT | `/api/create/voice/tracks/{track_id}/lines` | The complete list in its new order. Recordings of unchanged lines are kept. |
+| POST | `/api/create/voice/tracks/{track_id}/record` | Record Track |
+| GET | `/api/create/voice/tracks/{track_id}/lines/{line_id}/audio` | Line Audio |
+| POST | `/api/create/voice/tracks/{track_id}/apply` | Apply Track |
+| POST | `/api/create/voice/tracks/{track_id}/duplicate` | Duplicate Track |
+| GET | `/api/create/audio/{asset_id}/inspect` | Inspect Audio |
+| POST | `/api/create/audio/{asset_id}/clean` | Clean Audio |
+| GET | `/api/create/images/options` | Image Options |
+| POST | `/api/create/images/generate` | Generate Images |
+| POST | `/api/create/images/{asset_id}/edit` | Edit Image |
+| GET | `/api/create/images/{asset_id}/history` | The versions this file came from and those made from it. |
+| POST | `/api/create/thumbnails/starter` | Starter |
+| POST | `/api/create/thumbnails/preview` | Preview Design |
+| POST | `/api/create/thumbnails/analyse` | Analyse Design |
+| GET | `/api/create/thumbnails` | List Designs |
+| POST | `/api/create/thumbnails` | Create Design |
+| PUT | `/api/create/thumbnails/{design_id}` | Update Design |
+| DELETE | `/api/create/thumbnails/{design_id}` | Delete Design |
+| POST | `/api/create/thumbnails/{design_id}/duplicate` | Duplicate Design |
+| POST | `/api/create/thumbnails/{design_id}/render` | Render Design |
+| GET | `/api/create/animations/options` | Animation Options |
+| GET | `/api/create/animations` | List Animations |
+| POST | `/api/create/animations` | Create Animation |
+| PUT | `/api/create/animations/{animation_id}` | Update Animation |
+| DELETE | `/api/create/animations/{animation_id}` | Delete Animation |
+| POST | `/api/create/animations/preview` | Preview Animation |
+| POST | `/api/create/animations/{animation_id}/render` | Render Animation |
+| POST | `/api/create/animations/{animation_id}/cancel` | Cancel Animation |
+| POST | `/api/create/animations/{animation_id}/duplicate` | Duplicate Animation |
+
+## control centre
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/control/search` | Search |
+| GET | `/api/control/notifications` | Notifications |
+| DELETE | `/api/control/notifications` | Clear Notifications |
+| POST | `/api/control/notifications/read` | Read Notifications |
+| GET | `/api/control/trash` | List Trash |
+| POST | `/api/control/trash/{item_id}/restore` | Restore Trash |
+| DELETE | `/api/control/trash/{item_id}` | Erase Trash |
+| GET | `/api/control/config` | Every setting in one file. API keys and sign-ins are never included. |
+| POST | `/api/control/config` | Check a file and list what would change. With `apply`, change it after a database backup. |
+| POST | `/api/control/settings/{name}/reset` | Put one group of settings back to its defaults. The old values are kept in the audit log. |
+| GET | `/api/control/costs` | Costs |
+| GET | `/api/control/costs/estimate` | What similar work used before. Nothing is guessed when there is no history. |
+| GET | `/api/control/storage` | Storage View |
+| POST | `/api/control/storage/clean` | Clean Storage |
+| GET | `/api/control/readiness` | Readiness |
+| POST | `/api/control/self-test` | Start Self Test |

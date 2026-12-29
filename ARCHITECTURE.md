@@ -14,14 +14,15 @@ Browser (React) -> FastAPI -> services -> SQLite
 |---|---|
 | `core` | Security middleware, encrypted secrets, safe web access, job queue, audit, logging, settings |
 | `ai` | Providers (Ollama, OpenAI-compatible, Anthropic) and the gateway for limits, cache, retries, validation and cost |
-| `orchestrator` | `registry` (contracts), `agents` (the 12 agents), `pipeline` (the 20 stages) |
+| `orchestrator` | `registry` (contracts), `agents` and `specialists` (the 22 agents), `pipeline` (the 20 stages), `builder` (your own workflows) |
 | `intelligence` | Channel profile, search, source retrieval, ideas, trends |
-| `content` | Script versions, claims, footage candidates, metadata |
-| `production` | Assets, timeline, rendering, subtitles, voice, thumbnails, quality checks |
+| `content` | Script versions, claims, footage candidates, metadata, and `growth` (opportunities, SEO report, insights) |
+| `production` | Assets, timeline, rendering, subtitles, voice tracks, pictures, thumbnails, animation (Pillow for 2D, Blender for 3D), outside picture and voice services, quality checks |
+| `compliance` | Policy library, Partner Program progress, the checks before an upload |
 | `publishing` | Google sign-in, uploads, playlists, business records |
 | `studio` | Platform rules, platform versions and export, content plan and its automatic start |
 | `analytics` | Sync, import, comparisons, reports |
-| `system` | Backups (database only, and `full_backup` for the scripts), resource readings, automation |
+| `system` | Backups (database only, and `full_backup` for the scripts), resource readings, automation, and `control` (search, notifications, trash, settings transfer, costs, storage, readiness) |
 | `database` | Session handling and migrations |
 
 ## Frontend, `frontend/src`
@@ -37,6 +38,14 @@ Browser (React) -> FastAPI -> services -> SQLite
 **Agents.** Each has an input schema, an output schema and a list of allowed tools. Using another tool raises an error. Agents never approve rights, releases or uploads.
 
 **Workflow.** A stage finishes only when its artifact exists. A missing input gives "blocked" with a reason. Approvals need the exact phrase and a name, and the upload approval is tied to the file's hash.
+
+**Compliance.** The report belongs to one file hash and one set of texts, so any change needs a new report. Blocked items stop the approval and the upload, and no setting overrides them.
+
+**Your own workflows.** A template is a list of steps. Starting it copies the steps, so later edits do not change a running workflow. Built-in stages keep their required approvals.
+
+**Outside picture and voice services.** They share the AI spending limits. A service is used only when you choose it.
+
+**Trash.** Deleting marks an item or moves a file. Only an explicit, confirmed action erases it, unless you set a number of days.
 
 **Platform versions.** A version stores choices, not a copy of the video. Rendering takes a snapshot of them, and the version's state is worked out from that render, the approval and the post. A changed choice therefore shows as "render again" and withdraws the approval. YouTube versions become normal upload requests with their own approval.
 

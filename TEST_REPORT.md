@@ -1,11 +1,11 @@
-# Test report, version 2.2
+# Test report, version 3.0
 
-Run on 28 December 2026.
+Run on 29 December 2026.
 
 | Check | Where | Result |
 |---|---|---|
 | Uploaded V2.0 RC, before changes | Linux | 0 tests could be collected |
-| Backend tests | Linux, Python 3.13 | 122 passed |
+| Backend tests | Linux, Python 3.13 | 165 passed |
 | Backend tests | Windows Server (GitHub), Python 3.12 | Run on every push. See the Actions tab for the result of a commit |
 | `install.ps1`, including the dashboard build | Windows Server (GitHub) | Run on every push, with the same place for results |
 | Start, health check, backup, stop, restore, start again | Windows Server (GitHub) | Run on every push, with the same place for results |
@@ -24,15 +24,31 @@ Run on 28 December 2026.
 - **Media:** real FFmpeg renders in both shapes, thumbnails, final checks
 - **Platforms:** scene cuts with matching narration, approval withdrawn after changes, limits, posting kit, rights withdrawn later, results
 - **Content plan:** repeated topics, start limits, automatic start
+- **Compliance:** all checks, thresholds before and after 1 February 2027, changed policy pages, blocked uploads
+- **Studios:** voice tracks, picture edits, thumbnails, real 2D renders, SEO report, opportunities
+- **Control:** search, notifications, trash, settings transfer without keys, costs, readiness, self-test
+- **Workflow builder:** own steps, conditions, retries, approvals that cannot be removed, schedules
 - **Publishing:** approvals, file hash, unknown outcome, failed sign-in
 
 ## What the browser check covered
 
-It opened every page empty and with data, on desktop and at phone width. It added and tested a provider, saved settings, and ran a workflow through every approval to 20 of 20 stages. It also restored a backup, rendered the sample project, imported analytics and signed in with an owner key. For V2.2 it also made, approved, exported and recorded a TikTok version, and planned and started topics. There were no page errors and no sideways scrolling. This check was a one-time script and is not part of the repository.
+All 28 pages were opened with data on desktop and at phone width. There were no page errors, failed requests or sideways scrolling. The new pages were used for real: recording and changing narration, drawing and rendering an animation, making and measuring a thumbnail, editing a picture, splitting a scene, a draft render, the SEO report, the strategy, a rights record, own workflows, trash, settings transfer, the self-test, search and notifications.
+
+A workflow made in the builder ran from a topic to 22 of 22 steps. The upload could not be approved until the disclosure question was answered and each warning was ticked.
+
+These browser scripts were one-time checks and are not part of the repository.
+
+## 3D animation
+
+The two 3D templates were rendered with real Blender 5.3 on a processor. This was a separate check, because the automatic tests do not install Blender.
+
+## A fault that only Windows showed
+
+FFmpeg 8 removed an option that joined narration. The Windows run found it. The app now chooses the right option for FFmpeg 6, 7 and 8, with a test.
 
 ## What was replaced by stand-ins
 
-The model, web search and pages, archives, voices and YouTube. The database, worker, FFmpeg, file handling and HTTP were real. **These tests do not prove that the live services work.**
+The model, web search and pages, archives, voices, picture services and YouTube. The database, worker, FFmpeg, file handling and HTTP were real. **These tests do not prove that the live services work.**
 
 ## Run the tests
 

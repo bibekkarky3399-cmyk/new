@@ -66,3 +66,13 @@ Added `/api/analytics` routes, `VideoPerformance`, `StrategyMemory` and `Analyti
 - Renders can fill a different shape with blurred edges or a crop, and use only some scenes with the matching narration.
 - Full backup and restore moved from PowerShell into `app/system/full_backup.py`. The scripts call it.
 - Added `START.bat`, `STOP.bat` and a package with the dashboard already built, made by `scripts/package.ps1`. CI unpacks and starts it on Windows.
+
+## 2026-12-29: Version 3.0
+
+- Added the compliance module: Partner Program progress with the thresholds from 1 February 2027, dated policies, and eight checks tied to the exact file.
+- Added studios for voice, pictures, 2D and 3D animation and thumbnails, and a richer timeline with square video, overlays, sounds, colour and export settings.
+- Added opportunities, strategy, SEO report, insights, ten agents and the workflow builder.
+- Added search, notifications, trash, settings transfer, costs, storage and the readiness page.
+- Uploads can be resumed, captions are uploaded, and published videos can be edited.
+- Fixed joining narration with FFmpeg 8.
+- Renamed `INSTALLATION.md` to `DEPLOYMENT_GUIDE.md` and `KNOWN_LIMITATIONS.md` to `KNOWN_ISSUES.md`. Service set-up moved to `API_INTEGRATIONS.md`.

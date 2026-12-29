@@ -12,4 +12,4 @@ YOUTUBE AI STUDIO 2.2 - START HERE
    then add it in the app under "AI providers".
 
 Double-click STOP.bat to stop the app. Your data stays in this folder.
-More help is in INSTALLATION.md and USER_GUIDE.md.
+More help is in DEPLOYMENT_GUIDE.md and USER_GUIDE.md.

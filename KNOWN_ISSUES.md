@@ -1,4 +1,6 @@
-# Known limitations
+# Known issues and limits
+
+No open bug is known that loses data or uploads without approval.
 
 ## Not tested against live services
 
@@ -6,7 +8,10 @@ These parts passed tests with local stand-ins only. They need your accounts or a
 
 - AI providers, Google sign-in, YouTube upload, playlists and Analytics
 - Brave, Wikipedia, Wikimedia Commons, Internet Archive, NASA and Pexels
-- Edge, Piper and Windows voices
+- Edge, Piper and Windows voices, ElevenLabs and OpenAI-compatible speech
+- ComfyUI, Stable Diffusion WebUI and OpenAI-compatible images
+- YouTube's official policy pages (the check runs on your computer)
+- 3D rendering on a graphics card. It was tested with real Blender on a processor
 - NVIDIA video encoding and the graphics card readings
 
 ## Limits set by YouTube
@@ -14,7 +19,8 @@ These parts passed tests with local stand-ins only. They need your accounts or a
 - Videos uploaded through a Google project that has not passed YouTube's API audit stay private.
 - Google ends the connection after seven days while the consent screen is in "Testing".
 - YouTube offers no search-volume figures. "Demand" is Wikipedia readers and views of competing videos.
-- Some metrics are missing for some videos and periods.
+- Some metrics are missing for some videos and periods. Returning viewers are not collected.
+- The exact qualified watch hours are only on the Earn page in YouTube Studio.
 
 ## Platforms and income
 
@@ -35,10 +41,14 @@ These parts passed tests with local stand-ins only. They need your accounts or a
 
 ## Production
 
-- One video track with cuts and fades. There is no multitrack editor or waveform view.
-- Subtitle timing is estimated from text length, not taken from the audio.
-- Thumbnails combine a frame or picture with text. There is no image generation.
-- Subtitles are not uploaded to YouTube as a caption track. Burn them in, or upload the file yourself.
+- The editor has one track of main scenes, plus overlays, sound effects, narration and music. You set times as numbers. Blocks cannot be dragged, and there is no waveform.
+- The draft preview is a small rendered file, not live playback.
+- Subtitle timing is measured for narration recorded in the Voice studio. For other audio it is estimated.
+- 3D scenes use simple objects, text, lights, materials and a camera. There are no imported models or rigged 3D characters. 3D has no instant preview.
+- 2D characters are simple drawn figures. There is no lip-sync.
+- Delivery and emotion settings depend on the voice service. Edge voices offer speed, pitch and volume only.
+- Generative image editing (changing part of a picture with a prompt) depends on the picture service.
+- Readability measurements of thumbnails cannot predict a click-through rate.
 
 ## Rights
 
@@ -46,7 +56,10 @@ Licence information comes from the archives and can be wrong. The app records yo
 
 ## System
 
-- One owner, one connected channel and one channel profile at a time.
+- One owner. There are no separate user accounts or roles.
+- Several channels can be connected, but one is active at a time, and there is one channel profile.
+- There is no demo mode with invented data. The two sample projects are real renders of clearly labelled test media.
+- Free-tier allowances of outside services are not tracked. Use and cost are.
 - Automation, including the content plan, runs only while the app is open.
 - Access from other computers needs `YTAI_OWNER_API_KEY`, `ALLOWED_HOSTS` and HTTPS that you set up yourself.
 - The API has no version prefix, because the dashboard is its only client and ships with it.
