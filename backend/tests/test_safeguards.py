@@ -36,7 +36,7 @@ def prepare(client, key="a", **extra):
 
 
 def approve(client, up):
-    return client.post(f"/api/publishing/uploads/{up['id']}/approve", json={"confirmation": up["required_phrase"], "approved_by": "Owner"})
+    return client.post(f"/api/publishing/uploads/{up['id']}/approve", json={"confirmation": up["required_phrase"], "approved_by": "Owner", "acknowledged": ["originality","reused","copyright","advertiser","metadata","disclosure","technical"], "synthetic_media": False})
 
 
 def change(uid, **values):

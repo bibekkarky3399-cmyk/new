@@ -1,6 +1,7 @@
 """Thumbnails and title cards drawn locally with Pillow."""
 from __future__ import annotations
 import io
+import re
 import textwrap
 import uuid
 from pathlib import Path
@@ -13,8 +14,12 @@ YOUTUBE_THUMBNAIL_LIMIT = 2_000_000
 FONTS = ('C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/segoeuib.ttf', '/System/Library/Fonts/Supplemental/Arial Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf')
 
 
-def font(size: int) -> ImageFont.ImageFont:
-    for path in FONTS:
+# Arial has no Nepali or Hindi letters, so those texts use a font that does.
+DEVANAGARI = ('C:/Windows/Fonts/NirmalaB.ttf', 'C:/Windows/Fonts/Nirmala.ttc', 'C:/Windows/Fonts/Nirmala.ttf', '/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf', '/System/Library/Fonts/Kohinoor.ttc')
+
+
+def font(size: int, text: str = '') -> ImageFont.ImageFont:
+    for path in (*(DEVANAGARI if re.search('[\u0900-\u097f]', text) else ()), *FONTS):
         if Path(path).is_file():
             return ImageFont.truetype(path, size)
     return ImageFont.load_default(size)
@@ -23,13 +28,36 @@ def font(size: int) -> ImageFont.ImageFont:
 def _fit(draw: ImageDraw.ImageDraw, text: str, width: int, height: int, largest: int) -> tuple[str, ImageFont.ImageFont]:
     """Largest size at which the wrapped text fits the box without splitting a word."""
     for size in range(largest, 19, -4):
-        face = font(size)
+        face = font(size, text)
         for chars in range(max(8, len(text)), 5, -1):
             wrapped = textwrap.fill(text, chars, break_long_words=False)
             box = draw.multiline_textbbox((0, 0), wrapped, font=face, spacing=size // 6)
             if box[2] <= width and box[3] <= height:
                 return wrapped, face
     raise PermanentError('The text is too long to fit. Use a shorter headline.')
+
+
+def text_overlay(text: str, width: int, size: int, color: str, background: str = '') -> Image.Image:
+    """Wrapped text on a transparent picture no wider than `width`."""
+    face, probe = font(size, text), ImageDraw.Draw(Image.new('RGBA', (1, 1)))
+    lines: list[str] = []
+    for paragraph in text.splitlines() or ['']:
+        line = ''
+        for word in paragraph.split():
+            if line and probe.textlength(f'{line} {word}', font=face) > width:
+                lines.append(line)
+                line = word
+            else:
+                line = f'{line} {word}'.strip()
+        lines.append(line)
+    body, stroke, pad = '\n'.join(lines), 0 if background else max(1, size // 16), max(4, size // 3)
+    x0, y0, x1, y1 = probe.multiline_textbbox((0, 0), body, font=face, spacing=size // 5, align='center', stroke_width=stroke)
+    im = Image.new('RGBA', (int(x1 - x0) + 2 * pad, int(y1 - y0) + 2 * pad), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    if background:
+        draw.rounded_rectangle([0, 0, im.width - 1, im.height - 1], radius=pad // 2, fill=background)
+    draw.multiline_text((pad - x0, pad - y0), body, font=face, fill=color, spacing=size // 5, align='center', stroke_width=stroke, stroke_fill='#000000')
+    return im
 
 
 def frame_from_video(path: Path, at: float) -> Image.Image:

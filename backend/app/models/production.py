@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
-from sqlalchemy import DateTime, Integer, String, Text, JSON
+from datetime import date, datetime, timezone
+from sqlalchemy import Date, DateTime, Integer, String, Text, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database.session import Base
 
@@ -27,6 +27,16 @@ class MediaAsset(Base):
     source_url: Mapped[str] = mapped_column(Text, default='')
     attribution: Mapped[str] = mapped_column(Text, default='')
     approved: Mapped[bool] = mapped_column(default=False)
+    # Rights register and history, added by migration 0007.
+    creator: Mapped[str] = mapped_column(String(300), default='')
+    license: Mapped[str] = mapped_column(String(300), default='')
+    license_expires: Mapped[date | None] = mapped_column(Date, nullable=True)
+    commercial_use: Mapped[str] = mapped_column(String(10), default='unknown')
+    proof: Mapped[str] = mapped_column(Text, default='')
+    ai_generated: Mapped[bool] = mapped_column(default=False)
+    realistic: Mapped[bool] = mapped_column(default=False)
+    parent_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    meta_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 class RenderJob(Base):

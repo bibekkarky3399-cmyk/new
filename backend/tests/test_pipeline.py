@@ -104,14 +104,14 @@ def test_complete_guided_workflow_from_topic_to_learning(world, monkeypatch):
 
     class YT:
         def __getattr__(self, name): return lambda *a, **k: self
-        def next_chunk(self): return None, {"id": "VIDEO000001"}
+        def next_chunk(self, num_retries=0): return None, {"id": "VIDEO000001"}
     monkeypatch.setattr(pub, "_credentials", lambda ch, db: object())
     monkeypatch.setattr(pub, "_load_google", lambda: (None, None, lambda *a, **k: YT(), lambda *a, **k: None))
     w = post(client, wid, "start")
     uid = int(at(w, "youtube_publishing")["artifact_ref"])
     upload = next(u for u in client.get("/api/publishing/uploads").json() if u["id"] == uid)
     assert upload["privacy_status"] == "private" and "Public domain" in upload["description"]
-    assert client.post(f"/api/publishing/uploads/{uid}/approve", json={"confirmation": "APPROVE VIDEO UPLOAD", "approved_by": "Owner"}).status_code == 200
+    assert client.post(f"/api/publishing/uploads/{uid}/approve", json={"confirmation": "APPROVE VIDEO UPLOAD", "approved_by": "Owner", "acknowledged": ["originality","reused","copyright","advertiser","metadata","disclosure","technical"], "synthetic_media": False}).status_code == 200
 
     monkeypatch.setattr("app.analytics.routes.sync_period", lambda *a: {})
     w = post(client, wid, "start")

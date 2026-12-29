@@ -21,3 +21,6 @@ from app.models.content import ScriptVersion, ScriptClaim, FootageCandidate, Seo
 __all__ += ["AIProvider", "AIUsage", "AICache", "AgentConfig", "ScriptVersion", "ScriptClaim", "FootageCandidate", "SeoPackage"]
 from app.models.studio import PlatformVersion, PlanEntry
 __all__ += ["PlatformVersion", "PlanEntry"]
+
+from app.models.control import ComplianceReport, PolicyCheck, TrashItem, Notification, ServiceProvider, ServiceUsage, VoiceTrack, Animation, ThumbnailDesign, ContentOpportunity, WorkflowTemplate
+__all__ += ["ComplianceReport", "PolicyCheck", "TrashItem", "Notification", "ServiceProvider", "ServiceUsage", "VoiceTrack", "Animation", "ThumbnailDesign", "ContentOpportunity", "WorkflowTemplate"]

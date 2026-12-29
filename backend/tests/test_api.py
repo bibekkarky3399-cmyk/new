@@ -152,7 +152,7 @@ def test_public_upload_requires_explicit_human_approval(client,tmp_path):
     assert blocked.status_code==403
     bad=client.post(f'/api/publishing/uploads/{upload_id}/approve',json={'confirmation':'yes','approved_by':'Owner'})
     assert bad.status_code==400
-    approved=client.post(f'/api/publishing/uploads/{upload_id}/approve',json={'confirmation':'APPROVE PUBLIC UPLOAD','approved_by':'Owner'})
+    approved=client.post(f'/api/publishing/uploads/{upload_id}/approve',json={'confirmation':'APPROVE PUBLIC UPLOAD','approved_by':'Owner','acknowledged': ['originality','reused','copyright','advertiser','metadata','disclosure','technical'], 'synthetic_media': False})
     assert approved.status_code==200 and approved.json()['approval_status']=='approved'
     duplicate=client.post('/api/publishing/uploads',json={'idempotency_key':'test-approval-1','video_path':str(video),'title':'Test upload'})
     assert duplicate.status_code==409
@@ -498,10 +498,10 @@ def test_mocked_upload_success_unknown_and_reconcile(client, monkeypatch):
         'privacy_status': 'private',
         'playlist_id': 'PL_TEST',
     }).json()
-    client.post(f"/api/publishing/uploads/{up1['id']}/approve", json={'confirmation': 'APPROVE VIDEO UPLOAD', 'approved_by': 'Owner'})
+    client.post(f"/api/publishing/uploads/{up1['id']}/approve", json={'confirmation': 'APPROVE VIDEO UPLOAD', 'approved_by': 'Owner', 'acknowledged': ['originality','reused','copyright','advertiser','metadata','disclosure','technical'], 'synthetic_media': False})
 
     class FakeReq:
-        def next_chunk(self): return None, {'id': 'VID_OK_12345'}
+        def next_chunk(self, num_retries=0): return None, {'id': 'VID_OK_12345'}
 
     class FakeYT:
         def videos(self): return self
@@ -527,10 +527,10 @@ def test_mocked_upload_success_unknown_and_reconcile(client, monkeypatch):
         'privacy_status': 'private',
         'allow_duplicate': True,
     }).json()
-    client.post(f"/api/publishing/uploads/{up2['id']}/approve", json={'confirmation': 'APPROVE VIDEO UPLOAD', 'approved_by': 'Owner'})
+    client.post(f"/api/publishing/uploads/{up2['id']}/approve", json={'confirmation': 'APPROVE VIDEO UPLOAD', 'approved_by': 'Owner', 'acknowledged': ['originality','reused','copyright','advertiser','metadata','disclosure','technical'], 'synthetic_media': False})
 
     class BoomReq:
-        def next_chunk(self): raise RuntimeError('network drop')
+        def next_chunk(self, num_retries=0): raise RuntimeError('network drop')
 
     class BoomYT:
         def videos(self): return self

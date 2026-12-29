@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import DateTime, Integer, String, Text, Float, Boolean, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Integer, String, Text, Float, Boolean, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database.session import Base
 
@@ -39,6 +39,12 @@ class UploadRequest(Base):
     thumbnail_path: Mapped[str]=mapped_column(Text,default='')
     playlist_id: Mapped[str]=mapped_column(String(128),default='')
     allow_duplicate: Mapped[bool]=mapped_column(Boolean,default=False)
+    # Added by migration 0007. None means the owner has not answered the AI-disclosure question yet.
+    synthetic_media: Mapped[bool|None]=mapped_column(Boolean,nullable=True)
+    made_for_kids: Mapped[bool]=mapped_column(Boolean,default=False)
+    captions_path: Mapped[str]=mapped_column(Text,default='')
+    captions_language: Mapped[str]=mapped_column(String(12),default='en')
+    resume_uri: Mapped[str]=mapped_column(Text,default='')  # encrypted; lets an interrupted upload continue without a second copy
     approval_status: Mapped[str]=mapped_column(String(24),default='pending')
     approval_phrase: Mapped[str]=mapped_column(String(64),default='')
     approved_by: Mapped[str]=mapped_column(String(160),default='')
@@ -61,6 +67,7 @@ class MonetizationSnapshot(Base):
     public_uploads_90d: Mapped[int]=mapped_column(Integer,default=0)
     ypp_status: Mapped[str]=mapped_column(String(32),default='unknown')
     verified_in_studio: Mapped[bool]=mapped_column(Boolean,default=False)
+    details_json: Mapped[dict]=mapped_column(JSON,default=dict)  # strikes, 2-step verification, AdSense and where each figure came from
     notes: Mapped[str]=mapped_column(Text,default='')
     captured_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
 

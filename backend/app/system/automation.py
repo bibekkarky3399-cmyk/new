@@ -2,6 +2,7 @@
 import logging
 from datetime import date, datetime, timedelta, timezone
 from app.ai import gateway
+from app.compliance import policies
 from app.core import app_settings
 from app.core.job_queue import enqueue_job, register_handler
 from app.database.session import SessionLocal
@@ -37,6 +38,7 @@ def tick() -> None:
     prune_cache(auto.render_cache_gb * 1_000_000_000)
     plan.auto_start()
     gateway.prune_cache()
+    policies.auto_check()
     if auto.analytics_sync:
         with SessionLocal() as db:
             recent = now - timedelta(hours=auto.analytics_every_hours)

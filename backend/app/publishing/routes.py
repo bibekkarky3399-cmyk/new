@@ -15,7 +15,7 @@ from app.models.publishing import OAuthState, YouTubeChannel, UploadRequest, Mon
 from app.publishing.schemas import (
     UploadCreateRequest, UploadApproveRequest, UploadReconcileRequest,
     PlaylistCreateRequest, MonetizationSnapshotRequest, OpportunityCreateRequest,
-    RevenueCreateRequest, CostCreateRequest, PreflightRequest,
+    RevenueCreateRequest, CostCreateRequest, PreflightRequest, UploadEditRequest, VideoEditRequest,
 )
 
 logger=logging.getLogger(__name__)
@@ -148,8 +148,9 @@ def _finish_oauth(state,code,db):
 
 @router.post('/oauth/disconnect')
 def disconnect(db:Session=Depends(get_db)):
+    """Sign out of the channel in use. Other saved channels keep their sign-in."""
     revoked=None
-    for ch in db.query(YouTubeChannel).all():
+    for ch in db.query(YouTubeChannel).filter_by(connected=True).all():
         if ch.token_ciphertext:
             try:
                 import httpx
@@ -162,7 +163,7 @@ def disconnect(db:Session=Depends(get_db)):
 
 @router.get('/channels')
 def channels(db:Session=Depends(get_db)):
-    return [{'channel_id':c.channel_id,'title':c.title,'custom_url':c.custom_url,'thumbnail_url':c.thumbnail_url,'connected':c.connected} for c in db.query(YouTubeChannel).all()]
+    return [{'channel_id':c.channel_id,'title':c.title,'custom_url':c.custom_url,'thumbnail_url':c.thumbnail_url,'connected':c.connected,'signed_in':bool(c.token_ciphertext)} for c in db.query(YouTubeChannel).all()]
 
 @router.post('/uploads')
 def create_upload(body:UploadCreateRequest,db:Session=Depends(get_db)):
@@ -185,13 +186,40 @@ def create_upload(body:UploadCreateRequest,db:Session=Depends(get_db)):
         if tp.suffix.lower() not in ('.jpg','.jpeg','.png'): raise HTTPException(400,'Thumbnail must be JPG or PNG.')
         if tp.stat().st_size>2*1024*1024: raise HTTPException(400,'Thumbnail must be 2 MB or smaller.')
         thumb=str(tp)
-    row=UploadRequest(idempotency_key=payload['idempotency_key'],channel_id=channel.channel_id,video_path=str(p),file_sha256=digest,title=payload['title'].strip(),description=payload.get('description',''),tags_json=json.dumps(payload.get('tags',[])),category_id=str(payload.get('category_id','27')),privacy_status=privacy,publish_at=publish_at,thumbnail_path=thumb,playlist_id=payload.get('playlist_id',''),allow_duplicate=body.allow_duplicate,approval_status='pending',upload_status='awaiting_approval')
+    row=UploadRequest(idempotency_key=payload['idempotency_key'],channel_id=channel.channel_id,video_path=str(p),file_sha256=digest,title=payload['title'].strip(),description=payload.get('description',''),tags_json=json.dumps(payload.get('tags',[])),category_id=str(payload.get('category_id','27')),privacy_status=privacy,publish_at=publish_at,thumbnail_path=thumb,playlist_id=payload.get('playlist_id',''),allow_duplicate=body.allow_duplicate,synthetic_media=body.synthetic_media,made_for_kids=body.made_for_kids,captions_path=_captions(p,db) if body.captions else '',captions_language=body.captions_language,approval_status='pending',upload_status='awaiting_approval')
     db.add(row); db.commit(); db.refresh(row)
     return _upload_dict(row)
 
+def _captions(video,db):
+    """The subtitles of the render, saved next to it as .srt when it was made."""
+    srt=Path(video).with_suffix('.srt')
+    if not srt.is_file(): raise HTTPException(409,'This video has no subtitle file. Turn subtitles on and render it again, or upload without captions.')
+    return str(srt)
+
 def _required_phrase(x): return 'APPROVE PUBLIC UPLOAD' if x.privacy_status=='public' or x.publish_at else 'APPROVE VIDEO UPLOAD'
 
-def _upload_dict(x): return {'id':x.id,'idempotency_key':x.idempotency_key,'channel_id':x.channel_id,'video_path':x.video_path,'title':x.title,'description':x.description,'tags':json.loads(x.tags_json or '[]'),'thumbnail_path':x.thumbnail_path,'playlist_id':x.playlist_id,'approved_by':x.approved_by,'required_phrase':_required_phrase(x),'privacy_status':x.privacy_status,'publish_at':x.publish_at,'allow_duplicate':x.allow_duplicate,'approval_status':x.approval_status,'upload_status':x.upload_status,'progress':x.progress,'youtube_video_id':x.youtube_video_id,'error':x.error,'created_at':x.created_at.isoformat() if x.created_at else None}
+def _upload_dict(x): return {'id':x.id,'idempotency_key':x.idempotency_key,'channel_id':x.channel_id,'video_path':x.video_path,'title':x.title,'description':x.description,'tags':json.loads(x.tags_json or '[]'),'thumbnail_path':x.thumbnail_path,'playlist_id':x.playlist_id,'approved_by':x.approved_by,'required_phrase':_required_phrase(x),'privacy_status':x.privacy_status,'publish_at':x.publish_at,'allow_duplicate':x.allow_duplicate,'synthetic_media':x.synthetic_media,'made_for_kids':x.made_for_kids,'captions':bool(x.captions_path),'captions_language':x.captions_language,'can_resume':bool(x.resume_uri) and x.upload_status=='unknown','youtube_url':f'https://youtu.be/{x.youtube_video_id}' if x.youtube_video_id else '','approval_status':x.approval_status,'upload_status':x.upload_status,'progress':x.progress,'youtube_video_id':x.youtube_video_id,'error':x.error,'created_at':x.created_at.isoformat() if x.created_at else None}
+
+EDITABLE=('awaiting_approval','approved','failed')
+
+@router.patch('/uploads/{upload_id}')
+def edit_upload(upload_id:int,body:UploadEditRequest,db:Session=Depends(get_db)):
+    row=db.get(UploadRequest,upload_id)
+    if not row: raise HTTPException(404,'Upload request not found.')
+    if row.upload_status not in EDITABLE: raise HTTPException(409,f'This upload is already {row.upload_status}.')
+    values=body.model_dump(exclude_unset=True)
+    privacy=values.get('privacy_status') or row.privacy_status; publish_at=values.get('publish_at',row.publish_at) or ''
+    if publish_at and (not _future(publish_at) or privacy!='private'): raise HTTPException(422,'A scheduled video must be private and have a future time with a time zone.')
+    if (asset_id:=values.pop('thumbnail_asset_id',None)) is not None:
+        from app.models.production import MediaAsset
+        asset=db.get(MediaAsset,asset_id); path=_inside_storage(asset.path,'Thumbnail') if asset else None
+        if not path or path.suffix.lower() not in ('.jpg','.jpeg','.png') or path.stat().st_size>2*1024*1024: raise HTTPException(422,'Choose a JPG or PNG thumbnail of 2 MB or less.')
+        row.thumbnail_path=str(path)
+    if 'tags' in values: row.tags_json=json.dumps(values.pop('tags') or [])
+    for k,v in values.items():
+        if v is not None or k=='synthetic_media': setattr(row,k,v)
+    row.publish_at=publish_at; row.approval_status='pending'; row.approved_at=None; row.upload_status='awaiting_approval'; db.commit(); db.refresh(row)
+    return _upload_dict(row)
 
 @router.get('/uploads')
 def list_uploads(db:Session=Depends(get_db)): return [_upload_dict(x) for x in db.query(UploadRequest).order_by(UploadRequest.id.desc()).all()]
@@ -208,6 +236,13 @@ def approve_upload(upload_id:int,body:UploadApproveRequest,db:Session=Depends(ge
     if row.publish_at and not _future(row.publish_at): raise HTTPException(409,'The scheduled time has passed. Delete this request and prepare a new one.')
     _,digest=_file_hash(row.video_path)
     if digest!=row.file_sha256: raise HTTPException(409,'Video file changed after request creation. Create a new upload request and approve it again.')
+    if body.synthetic_media is not None: row.synthetic_media=body.synthetic_media
+    if body.made_for_kids is not None: row.made_for_kids=body.made_for_kids
+    db.commit()
+    from app.compliance import checks as gate
+    report=gate.run_for_upload(db,row)
+    report.acknowledged_json=sorted({*(report.acknowledged_json or []),*body.acknowledged}); report.reviewed_by=payload['approved_by'].strip()[:160]; db.commit()
+    if problem:=gate.problem(report): raise HTTPException(409,problem)
     row.approval_status='approved'; row.approval_phrase=required; row.approved_by=payload['approved_by'].strip(); row.approved_at=datetime.now(timezone.utc); row.upload_status='approved'; db.commit(); db.refresh(row); return _upload_dict(row)
 
 def _reopen(row,db,status,message):
@@ -224,6 +259,8 @@ def start_upload(row,db):
     if row.publish_at and not _future(row.publish_at): _reopen(row,db,409,'The scheduled time has passed. Delete this request and prepare a new one.')
     from app.production.engine import release_problem
     if problem:=release_problem(row.video_path,db): _reopen(row,db,409,f'{problem} Fix the rights record or render again before uploading.')
+    from app.compliance import checks as gate
+    if problem:=gate.problem(gate.run_for_upload(db,row)): _reopen(row,db,409,problem)
     _,digest=_file_hash(row.video_path)
     if digest!=row.file_sha256: raise HTTPException(409,'Video changed after approval; prepare and approve a new request.')
     if not db.query(YouTubeChannel).filter_by(channel_id=row.channel_id,connected=True).first(): raise HTTPException(409,'The channel for this upload is not connected.')
@@ -237,8 +274,9 @@ def _definite_failure(exc):
     status=getattr(getattr(exc,'resp',None),'status',None)
     return status is not None and 400<=int(status)<500 and int(status) not in (408,)
 
-def perform_upload(upload_id):
-    """Send one claimed upload. An interrupted transfer becomes 'unknown' and is never retried automatically."""
+def perform_upload(upload_id,resume=False):
+    """Send one claimed upload. An interrupted transfer becomes 'unknown' and is never restarted automatically.
+    With `resume`, YouTube is asked how much of the same upload session arrived, so no second video can appear."""
     with SessionLocal() as db:
         row=db.get(UploadRequest,upload_id)
         if not row: raise PermanentError('Upload request not found.')
@@ -251,22 +289,28 @@ def perform_upload(upload_id):
         try:
             creds=_credentials(db.query(YouTubeChannel).filter_by(channel_id=row.channel_id,connected=True).first(),db)
             _,_,build,MediaFileUpload=_load_google(); yt=build('youtube','v3',credentials=creds,cache_discovery=False)
-            body={'snippet':{'title':row.title,'description':row.description,'tags':json.loads(row.tags_json),'categoryId':row.category_id},'status':{'privacyStatus':row.privacy_status}}
+            body={'snippet':{'title':row.title,'description':row.description,'tags':json.loads(row.tags_json),'categoryId':row.category_id},'status':{'privacyStatus':row.privacy_status,'selfDeclaredMadeForKids':row.made_for_kids,'containsSyntheticMedia':bool(row.synthetic_media)}}
             if row.publish_at: body['status']['publishAt']=row.publish_at
             media=MediaFileUpload(row.video_path,chunksize=8*1024*1024,resumable=True)
             request=yt.videos().insert(part='snippet,status',body=body,media_body=media)
-        except HTTPException as exc: fail('failed',str(exc.detail))
-        except Exception as exc: fail('failed',f'The upload could not start: {exc}')
+            if resume:
+                request.resumable_uri=decrypt(row.resume_uri); request._in_error_state=True  # makes the client ask for the received range first
+        except HTTPException as exc: fail('unknown' if resume else 'failed',str(exc.detail))
+        except Exception as exc: fail('unknown' if resume else 'failed',f'The upload could not start: {exc}')
         try:
             response=None
             while response is None:
-                chunk_status,response=request.next_chunk()
+                chunk_status,response=request.next_chunk(num_retries=5)
+                if (uri:=getattr(request,'resumable_uri',None)) and isinstance(uri,str) and not row.resume_uri: row.resume_uri=encrypt(uri); db.commit()
                 if chunk_status is not None:
                     row.progress=max(0,min(99,int(chunk_status.progress()*100))); db.commit()
                     if (ctx:=current_job()) and not ctx.cancelled(): ctx.progress(row.progress,'Uploading to YouTube')
-            row.youtube_video_id=response['id']; row.upload_status='uploaded'; row.progress=100; db.commit()
+            row.youtube_video_id=response['id']; row.upload_status='uploaded'; row.progress=100; row.resume_uri=''; db.commit()
         except Exception as exc:
-            if _definite_failure(exc): fail('failed',f'YouTube rejected the upload: {exc}')
+            if _definite_failure(exc):
+                row.resume_uri=''
+                # An expired session does not prove that no video was made, so a resumed upload stays unsettled.
+                fail('unknown' if resume else 'failed',f'YouTube rejected the upload: {exc}'+(' Check YouTube Studio, then settle this upload.' if resume else ''))
             fail('unknown',f'YouTube upload outcome is unknown ({type(exc).__name__}: {exc}). Check YouTube Studio and reconcile before retrying; automatic retry is blocked to prevent duplicate uploads.')
         problems=[]
         if row.thumbnail_path:
@@ -275,6 +319,9 @@ def perform_upload(upload_id):
         if row.playlist_id:
             try: yt.playlistItems().insert(part='snippet',body={'snippet':{'playlistId':row.playlist_id,'resourceId':{'kind':'youtube#video','videoId':row.youtube_video_id}}}).execute()
             except Exception as exc: problems.append(f'playlist: {exc}')
+        if row.captions_path:
+            try: yt.captions().insert(part='snippet',body={'snippet':{'videoId':row.youtube_video_id,'language':row.captions_language,'name':'','isDraft':False}},media_body=MediaFileUpload(row.captions_path,mimetype='application/octet-stream')).execute()
+            except Exception as exc: problems.append(f'captions: {exc}')
         if problems: row.error=redact('The video uploaded, but a follow-up step failed. '+'; '.join(problems))[:2000]; db.commit()
         db.refresh(row); return _upload_dict(row)
 
@@ -301,7 +348,7 @@ def sweep_interrupted():
         for row in db.query(UploadRequest).filter_by(upload_status='uploading').all():
             if row.id not in owned: mark_interrupted(db,row.id)
 
-register_handler('youtube_upload',lambda payload:perform_upload(int(payload['upload_id'])),lane='upload',on_stale=_on_upload_stale)
+register_handler('youtube_upload',lambda payload:perform_upload(int(payload['upload_id']),bool(payload.get('resume'))),lane='upload',on_stale=_on_upload_stale)
 
 @router.post('/uploads/{upload_id}/upload')
 def upload_video(upload_id:int,db:Session=Depends(get_db)):
@@ -314,6 +361,64 @@ def upload_video(upload_id:int,db:Session=Depends(get_db)):
         job_queue.run_job_by_id(job.id); db.refresh(row)
         if row.upload_status!='uploaded': raise HTTPException(502,row.error)
     return {**_upload_dict(row),'job_id':job.id}
+
+@router.post('/uploads/{upload_id}/resume')
+def resume_upload(upload_id:int,db:Session=Depends(get_db)):
+    """Continue the same YouTube upload session after an interruption. Nothing is sent twice."""
+    row=db.get(UploadRequest,upload_id)
+    if not row: raise HTTPException(404,'Upload request not found.')
+    if row.upload_status!='unknown' or not row.resume_uri: raise HTTPException(409,'This upload has no interrupted session to continue. Check YouTube Studio and settle it instead.')
+    _,digest=_file_hash(row.video_path)
+    if digest!=row.file_sha256: raise HTTPException(409,'The video file changed, so the interrupted upload cannot continue.')
+    if not row.approved_at: raise HTTPException(403,'Human approval is required before upload.')
+    claimed=db.execute(update(UploadRequest).where(UploadRequest.id==row.id,UploadRequest.upload_status=='unknown').values(upload_status='uploading',error='')).rowcount; db.commit()
+    if not claimed: raise HTTPException(409,'This upload is already being handled.')
+    job=enqueue_job(db,'youtube_upload',{'upload_id':row.id,'resume':True},ref_id=row.id,max_attempts=1,idempotency_key=f'upload:{row.id}')
+    if not job_queue.worker.running: job_queue.run_job_by_id(job.id)
+    db.refresh(row); return {**_upload_dict(row),'job_id':job.id}
+
+def _youtube(db):
+    creds=_credentials(db.query(YouTubeChannel).filter_by(connected=True).first(),db); _,_,build,_=_load_google()
+    return build('youtube','v3',credentials=creds,cache_discovery=False)
+
+@router.get('/videos/{video_id}')
+def read_video(video_id:str,db:Session=Depends(get_db)):
+    """The current title, text and visibility of a video on the connected channel."""
+    if not re.fullmatch(r'[A-Za-z0-9_-]{5,64}',video_id): raise HTTPException(422,'That is not a video ID.')
+    try: items=_youtube(db).videos().list(part='snippet,status,processingDetails',id=video_id).execute().get('items',[])
+    except HTTPException: raise
+    except Exception as exc: raise HTTPException(502,redact(f'YouTube did not answer: {exc}')[:400]) from exc
+    if not items: raise HTTPException(404,'YouTube does not show this video on your channel.')
+    v=items[0]; sn=v['snippet']; st=v.get('status',{})
+    return {'video_id':video_id,'title':sn.get('title',''),'description':sn.get('description',''),'tags':sn.get('tags',[]),'privacy_status':st.get('privacyStatus',''),'publish_at':st.get('publishAt'),'upload_status':st.get('uploadStatus',''),'rejection_reason':st.get('rejectionReason') or st.get('failureReason') or '','synthetic_media':st.get('containsSyntheticMedia'),'url':f'https://youtu.be/{video_id}'}
+
+@router.put('/videos/{video_id}')
+def edit_video(video_id:str,body:VideoEditRequest,db:Session=Depends(get_db)):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{5,64}',video_id): raise HTTPException(422,'That is not a video ID.')
+    yt=_youtube(db)
+    try: items=yt.videos().list(part='snippet,status',id=video_id).execute().get('items',[])
+    except Exception as exc: raise HTTPException(502,redact(f'YouTube did not answer: {exc}')[:400]) from exc
+    if not items: raise HTTPException(404,'YouTube does not show this video on your channel.')
+    sn,st=items[0]['snippet'],items[0]['status']
+    if body.privacy_status=='public' and st.get('privacyStatus')!='public' and body.confirmation!='MAKE VIDEO PUBLIC': raise HTTPException(403,'Type exactly: MAKE VIDEO PUBLIC')
+    # Fields left out of an update are reset by YouTube, so everything it returned is sent back with the changes.
+    snippet={**{k:sn[k] for k in ('categoryId','defaultLanguage','defaultAudioLanguage') if k in sn},'title':body.title,'description':body.description,'tags':body.tags}
+    status={**{k:st[k] for k in ('embeddable','license','publicStatsViewable','selfDeclaredMadeForKids','containsSyntheticMedia') if k in st},'privacyStatus':body.privacy_status}
+    if st.get('publishAt') and body.privacy_status=='private': status['publishAt']=st['publishAt']
+    try: yt.videos().update(part='snippet,status',body={'id':video_id,'snippet':snippet,'status':status}).execute()
+    except Exception as exc: raise HTTPException(502,redact(f'YouTube rejected the change: {exc}')[:400]) from exc
+    from app.core.audit import audit
+    audit('video.edited',video_id,f'visibility {body.privacy_status}')
+    return {'video_id':video_id,**body.model_dump(exclude={'confirmation'}),'url':f'https://youtu.be/{video_id}'}
+
+@router.post('/channels/{channel_id}/select')
+def select_channel(channel_id:str,db:Session=Depends(get_db)):
+    row=db.query(YouTubeChannel).filter_by(channel_id=channel_id).first()
+    if not row: raise HTTPException(404,'Channel not found.')
+    if not row.token_ciphertext: raise HTTPException(409,'The sign-in of this channel was removed. Connect it again.')
+    if db.query(UploadRequest).filter_by(upload_status='uploading').count(): raise HTTPException(409,'Wait until the running upload has finished.')
+    db.query(YouTubeChannel).filter(YouTubeChannel.channel_id!=channel_id).update({'connected':False}); row.connected=True; db.commit()
+    return {'channel_id':row.channel_id,'title':row.title,'connected':True}
 
 @router.delete('/uploads/{upload_id}')
 def delete_upload(upload_id:int,db:Session=Depends(get_db)):
@@ -372,7 +477,7 @@ def _to_float(value, field: str, default: float = 0.0) -> float:
 def save_snapshot(body:MonetizationSnapshotRequest,db:Session=Depends(get_db)):
     payload=body.model_dump()
     channel_id=str(payload.get('channel_id','manual')).strip() or 'manual'
-    row=MonetizationSnapshot(channel_id=channel_id,channel_country=str(payload.get('channel_country','')).upper()[:2],subscribers=max(0,_to_int(payload.get('subscribers',0),'subscribers')),public_watch_hours_365d=max(0,_to_float(payload.get('public_watch_hours_365d',0),'public_watch_hours_365d')),public_shorts_views_90d=max(0,_to_int(payload.get('public_shorts_views_90d',0),'public_shorts_views_90d')),public_uploads_90d=max(0,_to_int(payload.get('public_uploads_90d',0),'public_uploads_90d')),ypp_status=payload.get('ypp_status','unknown'),verified_in_studio=bool(payload.get('verified_in_studio',False)),notes=payload.get('notes',''))
+    row=MonetizationSnapshot(channel_id=channel_id,channel_country=str(payload.get('channel_country','')).upper()[:2],subscribers=max(0,_to_int(payload.get('subscribers',0),'subscribers')),public_watch_hours_365d=max(0,_to_float(payload.get('public_watch_hours_365d',0),'public_watch_hours_365d')),public_shorts_views_90d=max(0,_to_int(payload.get('public_shorts_views_90d',0),'public_shorts_views_90d')),public_uploads_90d=max(0,_to_int(payload.get('public_uploads_90d',0),'public_uploads_90d')),ypp_status=payload.get('ypp_status','unknown'),verified_in_studio=bool(payload.get('verified_in_studio',False)),details_json={'source':'Entered by you',**{k:payload[k] for k in ('strikes','two_step','advanced_features','adsense_linked','terms_accepted') if payload[k] is not None}},notes=payload.get('notes',''))
     if row.ypp_status not in ('unknown','not_applied','applied','accepted','rejected'): raise HTTPException(422,'Invalid YPP status.')
     db.add(row); db.commit(); db.refresh(row); return _snapshot_dict(row)
 
@@ -382,7 +487,10 @@ def _snapshot_dict(s):
     country=(s.channel_country or '').upper()
     expanded_available=country in EXPANDED_YPP_COUNTRIES
     early=expanded_available and s.subscribers>=500 and s.public_uploads_90d>=3 and (s.public_watch_hours_365d>=3000 or s.public_shorts_views_90d>=3000000)
-    ads=s.subscribers>=1000 and (s.public_watch_hours_365d>=4000 or s.public_shorts_views_90d>=10000000)
+    from app.compliance.ypp import full_rule
+    from datetime import date
+    rule=full_rule(date.today())  # the published thresholds rise on 1 February 2027
+    ads=s.subscribers>=rule['subscribers'] and (s.public_watch_hours_365d>=rule['hours'] or s.public_shorts_views_90d>=rule['shorts'])
     note='Threshold signals are not an eligibility determination. Verify valid public metrics, policy compliance and the Earn tab in YouTube Studio.'
     if country=='NP': note+=' Nepal is listed for the standard YouTube Partner Program, but is not currently listed for the expanded 500-subscriber early-access tier; do not use that tier for a Nepal-based channel.'
     elif not country: note+=' Set the channel country to evaluate whether the expanded early-access tier is available.'

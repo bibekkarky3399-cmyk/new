@@ -42,6 +42,79 @@ class AutomationSettings(BaseModel):
     start_days_before: int = Field(default=3, ge=0, le=60)
     max_open_workflows: int = Field(default=2, ge=1, le=20)
     max_starts_per_week: int = Field(default=3, ge=1, le=50)
+    run_templates: bool = False  # start workflow templates on their schedule
+
+
+class ComplianceSettings(BaseModel):
+    country: str = Field(default="NP", pattern=r"^([A-Z]{2})?$")
+    expanded_tier_available: bool | None = None  # None uses the stored list
+    policy_check_days: int = Field(default=7, ge=0, le=90)  # 0 turns the automatic check off
+
+
+class Pronunciation(BaseModel):
+    written: str = Field(min_length=1, max_length=120)
+    spoken: str = Field(min_length=1, max_length=200)
+
+
+class VoiceSettings(BaseModel):
+    dictionary: list[Pronunciation] = Field(default_factory=list, max_length=500)
+    sentence_gap: float = Field(default=0.25, ge=0, le=5)
+    paragraph_gap: float = Field(default=0.6, ge=0, le=10)
+    rate: int = Field(default=0, ge=-50, le=100)
+    pitch: int = Field(default=0, ge=-50, le=50)
+    style: str = Field(default="", max_length=300)  # used only by services that accept delivery instructions
+    normalize: bool = True
+
+
+class BrandSettings(BaseModel):
+    channel_name: str = Field(default="", max_length=120)
+    primary: str = Field(default="#ffc400", pattern=r"^#[0-9a-fA-F]{6}$")
+    background: str = Field(default="#090c14", pattern=r"^#[0-9a-fA-F]{6}$")
+    text: str = Field(default="#ffffff", pattern=r"^#[0-9a-fA-F]{6}$")
+    font: str = Field(default="", max_length=400)  # a .ttf or .otf file; empty uses the built-in choice
+    logo_asset_id: int | None = None
+
+
+class Pillar(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    purpose: str = Field(default="", max_length=600)
+    audience_problem: str = Field(default="", max_length=600)
+    share: int = Field(default=0, ge=0, le=100)
+
+
+class Series(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    pillar: str = Field(default="", max_length=160)
+    promise: str = Field(default="", max_length=600)
+    episodes: list[str] = Field(default_factory=list, max_length=60)
+
+
+class StrategySettings(BaseModel):
+    positioning: str = Field(default="", max_length=1200)
+    goals: str = Field(default="", max_length=1200)
+    pillars: list[Pillar] = Field(default_factory=list, max_length=12)
+    series: list[Series] = Field(default_factory=list, max_length=40)
+    long_form: str = Field(default="", max_length=1200)
+    shorts: str = Field(default="", max_length=1200)
+    evergreen: str = Field(default="", max_length=1200)
+    trending: str = Field(default="", max_length=1200)
+    retention: str = Field(default="", max_length=1200)
+    videos_per_month: int = Field(default=0, ge=0, le=60)
+    hours_per_week: int = Field(default=0, ge=0, le=120)
+
+
+class StorageSettings(BaseModel):
+    trash_days: int = Field(default=0, ge=0, le=3650)  # 0 keeps deleted items until the owner empties the trash
+    draft_days: int = Field(default=7, ge=0, le=365)  # draft previews older than this are removed; 0 keeps them
+    warn_free_gb: int = Field(default=10, ge=1, le=500)
+
+
+class NotificationSettings(BaseModel):
+    levels: list[Literal["info", "action", "error"]] = ["info", "action", "error"]
+
+
+class InterfaceSettings(BaseModel):
+    advanced: bool = False
 
 
 Platform = Literal["youtube", "youtube_shorts", "tiktok", "instagram", "facebook", "x"]
@@ -60,7 +133,7 @@ class PlatformSettings(BaseModel):
 
 class WorkflowDefaults(BaseModel):
     review_mode: Literal["guided", "autopilot"] = "guided"
-    format: Literal["landscape", "vertical"] = "landscape"
+    format: Literal["landscape", "vertical", "square"] = "landscape"
     target_minutes: float = Field(default=8, ge=0.3, le=60)
     language: str = Field(default="English", max_length=60)
     tone: str = Field(default="Restrained, evidence-led documentary narration", max_length=300)
@@ -71,7 +144,8 @@ class WorkflowDefaults(BaseModel):
     platforms: list[Platform] = Field(default_factory=list, max_length=6)  # extra versions made besides the main video
 
 
-SCHEMAS: dict[str, type[BaseModel]] = {"ai": AISettings, "automation": AutomationSettings, "workflow": WorkflowDefaults, "platforms": PlatformSettings}
+SCHEMAS: dict[str, type[BaseModel]] = {"ai": AISettings, "automation": AutomationSettings, "workflow": WorkflowDefaults, "platforms": PlatformSettings,
+                                     "compliance": ComplianceSettings, "voice": VoiceSettings, "brand": BrandSettings, "strategy": StrategySettings, "storage": StorageSettings, "notifications": NotificationSettings, "interface": InterfaceSettings}
 
 
 def read(name: str) -> BaseModel:

@@ -86,6 +86,31 @@ MIGRATIONS: list[tuple[str, str, list]] = [
             ("add_column", "revenue_records", "platform", "VARCHAR(32) NOT NULL DEFAULT ''"),
         ],
     ),
+    (
+        "0007_full_studio",
+        "Rights register fields, AI disclosure, resumable uploads, captions, monetization details and studio tables.",
+        [
+            ("add_column", "media_assets", "creator", "VARCHAR(300) NOT NULL DEFAULT ''"),
+            ("add_column", "media_assets", "license", "VARCHAR(300) NOT NULL DEFAULT ''"),
+            ("add_column", "media_assets", "license_expires", "DATE"),
+            ("add_column", "media_assets", "commercial_use", "VARCHAR(10) NOT NULL DEFAULT 'unknown'"),
+            ("add_column", "media_assets", "proof", "TEXT NOT NULL DEFAULT ''"),
+            ("add_column", "media_assets", "ai_generated", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("add_column", "media_assets", "realistic", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("add_column", "media_assets", "parent_id", "INTEGER"),
+            ("add_column", "media_assets", "meta_json", "JSON NOT NULL DEFAULT '{}'"),
+            ("add_column", "youtube_upload_requests", "synthetic_media", "BOOLEAN"),
+            ("add_column", "youtube_upload_requests", "made_for_kids", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("add_column", "youtube_upload_requests", "captions_path", "TEXT NOT NULL DEFAULT ''"),
+            ("add_column", "youtube_upload_requests", "captions_language", "VARCHAR(12) NOT NULL DEFAULT 'en'"),
+            ("add_column", "youtube_upload_requests", "resume_uri", "TEXT NOT NULL DEFAULT ''"),
+            ("add_column", "monetization_snapshots", "details_json", "JSON NOT NULL DEFAULT '{}'"),
+            # What the archives reported is copied into the register; the approvals themselves do not change.
+            "UPDATE media_assets SET creator=(SELECT substr(creator,1,300) FROM footage_candidates f WHERE f.asset_id=media_assets.id), "
+            "license=(SELECT license FROM footage_candidates f WHERE f.asset_id=media_assets.id) "
+            "WHERE id IN (SELECT asset_id FROM footage_candidates WHERE asset_id IS NOT NULL)",
+        ],
+    ),
 ]
 
 
