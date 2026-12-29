@@ -15,9 +15,9 @@ if (-not (Test-Path $Python)) {
     . (Join-Path $PSScriptRoot "find_python.ps1")
     $Found = Find-Python
     if (-not $Found) { throw "Python 3.12 is required: winget install Python.Python.3.12" }
-    $Command, $Options = $Found -split " "
-    $Options = @($Options | Where-Object { $_ }) + @("-m", "venv", ".venv")
-    Invoke-Checked "Creating the Python environment" { & $Command $Options }
+    $PythonCommand, $PythonOptions = $Found -split " "
+    $PythonOptions = @($PythonOptions | Where-Object { $_ }) + @("-m", "venv", ".venv")
+    Invoke-Checked "Creating the Python environment" { & $PythonCommand $PythonOptions }
 }
 & $Python -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)"
 if ($LASTEXITCODE -ne 0) { throw "Python 3.12 or newer is required. Install it, delete the .venv folder and run this script again." }
