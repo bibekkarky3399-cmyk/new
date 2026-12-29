@@ -1,4 +1,4 @@
-YOUTUBE AI STUDIO 2.2 - START HERE
+YOUTUBE AI STUDIO 3.0 - START HERE
 
 1. Unzip the whole folder to a normal place, for example C:\YouTubeAIStudio.
    Do not run it from inside the zip.
@@ -7,9 +7,9 @@ YOUTUBE AI STUDIO 2.2 - START HERE
    This needs the internet and takes a few minutes. Later starts are quick.
    If Windows shows "Windows protected your PC", choose "More info", then "Run anyway".
 3. The app opens in your browser at http://127.0.0.1:8000
-4. To try it without any account: open Production, add the two sample projects and render one.
+4. To try it without any account: open Video editor, add the two sample projects and render one.
 5. To use the AI: install Ollama from https://ollama.com, run "ollama pull qwen3:8b",
    then add it in the app under "AI providers".
 
 Double-click STOP.bat to stop the app. Your data stays in this folder.
-More help is in DEPLOYMENT_GUIDE.md and USER_GUIDE.md.
+More help is in DEPLOYMENT_GUIDE.md, API_INTEGRATIONS.md and USER_GUIDE.md.
