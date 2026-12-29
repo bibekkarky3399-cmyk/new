@@ -12,9 +12,12 @@ function Invoke-Checked([string]$What, [scriptblock]$Command) {
 }
 
 if (-not (Test-Path $Python)) {
-    if (Get-Command py -ErrorAction SilentlyContinue) { Invoke-Checked "Creating the Python environment" { py -3.12 -m venv .venv } }
-    elseif (Get-Command python -ErrorAction SilentlyContinue) { Invoke-Checked "Creating the Python environment" { python -m venv .venv } }
-    else { throw "Python 3.12 is required: winget install Python.Python.3.12" }
+    . (Join-Path $PSScriptRoot "find_python.ps1")
+    $Found = Find-Python
+    if (-not $Found) { throw "Python 3.12 is required: winget install Python.Python.3.12" }
+    $Command, $Options = $Found -split " "
+    $Options = @($Options | Where-Object { $_ }) + @("-m", "venv", ".venv")
+    Invoke-Checked "Creating the Python environment" { & $Command $Options }
 }
 & $Python -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)"
 if ($LASTEXITCODE -ne 0) { throw "Python 3.12 or newer is required. Install it, delete the .venv folder and run this script again." }

@@ -1,13 +1,15 @@
 YOUTUBE AI STUDIO 2.2 - START HERE
 
-1. Install the requirements in PowerShell, then open a new window:
-   winget install Python.Python.3.12
-   winget install OpenJS.NodeJS.LTS
-   winget install Gyan.FFmpeg
-2. In this folder, run:
-   .\scripts\install.ps1
-   .\scripts\start.ps1
-3. The app opens at http://127.0.0.1:8000
-4. Open "AI providers" and connect a model. Ollama is free.
+1. Unzip the whole folder to a normal place, for example C:\YouTubeAIStudio.
+   Do not run it from inside the zip.
+2. Double-click START.bat.
+   The first time, it offers to install Python and FFmpeg and then sets up the app.
+   This needs the internet and takes a few minutes. Later starts are quick.
+   If Windows shows "Windows protected your PC", choose "More info", then "Run anyway".
+3. The app opens in your browser at http://127.0.0.1:8000
+4. To try it without any account: open Production, add the two sample projects and render one.
+5. To use the AI: install Ollama from https://ollama.com, run "ollama pull qwen3:8b",
+   then add it in the app under "AI providers".
 
-Everything else is in INSTALLATION.md and USER_GUIDE.md.
+Double-click STOP.bat to stop the app. Your data stays in this folder.
+More help is in INSTALLATION.md and USER_GUIDE.md.

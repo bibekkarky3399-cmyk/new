@@ -1,5 +1,11 @@
 # Installation on Windows 11
 
+## Quick way
+
+Unzip the package and double-click `START.bat`. It offers to install Python and FFmpeg, sets up the app and opens it. Then go to step 3.
+
+Steps 1 and 2 are the manual way, and the way to install from a Git checkout. Node.js is only needed there.
+
 ## 1. Install the requirements
 
 ```powershell
@@ -81,7 +87,7 @@ Restart the app after changing `.env`. `.env.example` lists every setting.
 .\scripts\backup.ps1
 ```
 
-Stop the app, copy the new files over the old ones, and run `install.ps1` again. Your database, media, `.env` and `config` folder are not part of the download. The database is upgraded at the next start, after an automatic backup.
+Stop the app, copy the new files over the old ones, and double-click `START.bat` (from a Git checkout, run `install.ps1` again). Your database, media, `.env` and `config` folder are not part of the download. The database is upgraded at the next start, after an automatic backup.
 
 ## 7. Backup and recovery
 

@@ -43,6 +43,19 @@ jobs:
           .\scripts\start.ps1 -NoBrowser
           .\scripts\health_check.ps1
           .\scripts\stop.ps1
+      - name: Package, unpack elsewhere, start by START.bat twice, stop
+        run: |
+          .\scripts\package.ps1 -OutDir "$env:RUNNER_TEMP\package"
+          $Folder = "$env:RUNNER_TEMP\My Videos (test)"
+          Expand-Archive (Get-ChildItem "$env:RUNNER_TEMP\package\*.zip").FullName $Folder
+          Set-Location "$Folder\YouTubeAIStudio"
+          foreach ($Run in 1, 2) {
+            cmd /c "START.bat -NoBrowser"
+            if ($LASTEXITCODE -ne 0) { Get-Content logs\backend.stderr.log -Tail 60 -ErrorAction SilentlyContinue; throw "START.bat failed on run $Run." }
+            .\scripts\health_check.ps1
+            if ((Invoke-WebRequest http://127.0.0.1:8000/ -UseBasicParsing).Content -notmatch "/assets/") { throw "The dashboard was not served." }
+            cmd /c STOP.bat
+          }
       - name: Server log
         if: failure()
         run: Get-Content logs\backend.stderr.log -Tail 60 -ErrorAction SilentlyContinue

@@ -4,10 +4,9 @@ A local-first studio that takes a video from topic to upload, prepares versions 
 
 ## Quick start
 
-```powershell
-.\scripts\install.ps1
-.\scripts\start.ps1
-```
+Double-click `START.bat`. The first time, it offers to install Python and FFmpeg and sets up the app. `STOP.bat` stops it.
+
+From a Git checkout, `START.bat` also needs Node.js to build the dashboard. The packaged zip contains it already.
 
 The app opens at http://127.0.0.1:8000. Then open **AI providers** and connect a model. Ollama is free and runs on your graphics card.
 

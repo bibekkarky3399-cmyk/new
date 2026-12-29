@@ -65,3 +65,4 @@ Added `/api/analytics` routes, `VideoPerformance`, `StrategyMemory` and `Analyti
 - Added platform versions, posting kits, results by platform and the content plan (`backend/app/studio`).
 - Renders can fill a different shape with blurred edges or a crop, and use only some scenes with the matching narration.
 - Full backup and restore moved from PowerShell into `app/system/full_backup.py`. The scripts call it.
+- Added `START.bat`, `STOP.bat` and a package with the dashboard already built, made by `scripts/package.ps1`. CI unpacks and starts it on Windows.
