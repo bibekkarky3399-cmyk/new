@@ -113,6 +113,14 @@ def _encode_args(t: Timeline) -> list[str]:
     return [*args, '-pix_fmt', 'yuv420p', *(['-tag:v', 'hvc1'] if t.codec == 'h265' else [])]
 
 
+@lru_cache(maxsize=4)
+def graph_option(ffmpeg: str) -> str:
+    """The option that reads a filter graph from a file. FFmpeg 7 added the first form, and FFmpeg 8 removed the second."""
+    out = subprocess.run([ffmpeg, '-version'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30, creationflags=NO_WINDOW).stdout
+    release = re.match(r'ffmpeg version n?(\d+)\.', out)
+    return '-filter_complex_script' if release and int(release[1]) < 7 else '-/filter_complex'
+
+
 def run_ffmpeg(args: list[str], cwd: Path | None = None, total: float = 0, on_progress=None, timeout: float = 7200) -> str:
     """Run FFmpeg with an argument list (never a shell), reporting measured progress and honouring cancellation."""
     cmd = [tool('ffmpeg'), '-y', '-hide_banner', '-nostdin', '-nostats', '-progress', 'pipe:1', *(['-threads', str(settings.ffmpeg_threads)] if settings.ffmpeg_threads else []), *args]

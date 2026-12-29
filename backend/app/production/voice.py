@@ -97,7 +97,7 @@ def merge(db: Session, track: VoiceTrack) -> MediaAsset:
     script = engine.CACHE / f"{out.stem}.txt"
     script.write_text(graph, encoding="utf-8")
     try:
-        engine.run_ffmpeg([*args, "-filter_complex_script", str(script), "-map", "[a]", "-c:a", "libmp3lame", "-b:a", "192k", str(out)])
+        engine.run_ffmpeg([*args, engine.graph_option(engine.tool("ffmpeg")), str(script), "-map", "[a]", "-c:a", "libmp3lame", "-b:a", "192k", str(out)])
     finally:
         script.unlink(missing_ok=True)
     asset = service.register_asset(db, f"Narration: {track.title}", out, "audio", "permission_granted", f"Generated with {track.provider} from this studio's own script. Confirm that the voice provider's terms allow your use, then approve.")

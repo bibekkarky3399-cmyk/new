@@ -279,3 +279,11 @@ def test_assets_carry_a_full_rights_record(client):
     assert client.patch(f"/api/production/assets/{a['id']}", json={"license_expires": None}).json()["problem"] == ""
     with SessionLocal() as db:
         assert db.get(MediaAsset, a["id"]).license == "Own work"
+
+
+@pytest.mark.parametrize("version,option", [("6.1.1-3ubuntu5", "-filter_complex_script"), ("n7.1", "-/filter_complex"), ("8.0.1-full_build-www.gyan.dev", "-/filter_complex"), ("2026-12-01-git-abc", "-/filter_complex"), ("N-118000-gabc", "-/filter_complex")])
+def test_filter_graph_option_follows_the_ffmpeg_version(monkeypatch, version, option):
+    from types import SimpleNamespace
+    from app.production import engine
+    monkeypatch.setattr(engine.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=f"ffmpeg version {version} Copyright (c)"))
+    assert engine.graph_option.__wrapped__("ffmpeg") == option
