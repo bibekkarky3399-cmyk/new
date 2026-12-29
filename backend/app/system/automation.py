@@ -1,5 +1,6 @@
 """Owner-controlled maintenance that runs on the worker's timer."""
 import logging
+import shutil
 from datetime import date, datetime, timedelta, timezone
 from app.ai import gateway
 from app.compliance import policies
@@ -11,7 +12,10 @@ from app.models.jobs import DurableJob
 from app.models.publishing import YouTubeChannel
 from app.production.engine import prune_cache
 from app.studio import plan
-from app.system import backups
+from app.config import settings
+from app.orchestrator import builder
+from app.system import backups, control, trash
+from app.system.notify import notify
 
 logger = logging.getLogger(__name__)
 _last_check = datetime.min.replace(tzinfo=timezone.utc)
@@ -37,6 +41,14 @@ def tick() -> None:
         logger.info("Automatic backup created: %s", made["name"])
     prune_cache(auto.render_cache_gb * 1_000_000_000)
     plan.auto_start()
+    builder.auto_start()
+    trash.auto_empty()
+    store = app_settings.read("storage")
+    if store.draft_days:
+        with SessionLocal() as db:
+            control.remove_drafts(db, store.draft_days)
+    if (free := shutil.disk_usage(settings.storage_path).free) < store.warn_free_gb * 1_000_000_000:
+        notify("error", "Disk space is low", f"Only {free / 1e9:.1f} GB is free. Clean up under Storage.", "Storage", "low-disk")
     gateway.prune_cache()
     policies.auto_check()
     if auto.analytics_sync:

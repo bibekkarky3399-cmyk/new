@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from app.system import trash
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.database.session import get_db
@@ -57,10 +58,7 @@ def report_detail(report_id: int, db: Session = Depends(get_db)):
 def delete_report(report_id: int, db: Session = Depends(get_db)):
     r = db.get(ResearchReport, report_id)
     if not r: raise HTTPException(status_code=404, detail="Research report not found")
-    for s in db.scalars(select(ResearchSource).where(ResearchSource.report_id == r.id)).all():
-        db.delete(s)
-    db.delete(r)
-    db.commit()
+    trash.put(db, "research report", r.topic, [r, *db.scalars(select(ResearchSource).where(ResearchSource.report_id == r.id))])
     return {"deleted": True, "id": report_id}
 
 @router.post("/ideas/generate")
@@ -89,8 +87,7 @@ def idea_batch(batch_id: int, db: Session = Depends(get_db)):
 def delete_idea_batch(batch_id: int, db: Session = Depends(get_db)):
     b = db.get(IdeaBatch, batch_id)
     if not b: raise HTTPException(status_code=404, detail="Idea batch not found")
-    db.delete(b)
-    db.commit()
+    trash.put(db, "idea list", f"Ideas {batch_id}", [b])
     return {"deleted": True, "id": batch_id}
 
 @router.get("/trends/discover")

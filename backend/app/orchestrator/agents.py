@@ -1,4 +1,4 @@
-"""The 12 agents. Each one gathers evidence with its allowed tools, asks a model for typed output, and
+"""The research, writing, planning and analytics agents. Each one gathers evidence with its allowed tools, asks a model for typed output, and
 checks that output in code before anything is saved. Facts, IDs, quotes and numbers that cannot be traced
 back to the evidence are rejected or dropped, never passed on.
 """
@@ -24,7 +24,7 @@ from app.models.content import FootageCandidate, ScriptClaim, ScriptVersion, Seo
 from app.models.intelligence import IdeaBatch, NicheProfile, ResearchReport, ResearchSource, TrendObservation
 from app.models.orchestration import AgentRun, MemoryEntry, WorkflowProject
 from app.models.production import MediaAsset, ProductionProject
-from app.orchestrator.registry import AGENT_BY_ID
+from app.orchestrator.registry import AGENT_BY_ID, AGENTS
 
 Short = Field(max_length=400)
 Score = Field(ge=1, le=10)
@@ -944,6 +944,10 @@ IMPLEMENTATIONS: dict[str, tuple[type[BaseModel], Callable[[Run, Any], dict]]] =
     "rights_specialist": (RightsIn, rights), "production_planner": (PlanIn, plan), "analytics_analyst": (AnalyticsIn, analytics),
     "learning_analyst": (LearningIn, learning), "strategy_planner": (StrategyIn, strategy),
 }
+from app.orchestrator.specialists import SPECIALIST_WORK, SPECIALISTS  # noqa: E402  (they build on the helpers above)
+IMPLEMENTATIONS.update(SPECIALIST_WORK)
+AGENTS.extend(SPECIALISTS)
+AGENT_BY_ID.update({a["id"]: a for a in SPECIALISTS})
 
 
 def create_run(db: Session, agent_id: str, data: dict, workflow_id: int | None = None) -> AgentRun:
@@ -969,7 +973,7 @@ def execute(run_id: int, salt: str = "") -> dict:
         row.status, row.started_at, row.error, row.completed_at = "running", datetime.now(timezone.utc), "", None
         db.commit()
         # Asking for a new draft or new ideas by hand must not return the previous answer from the cache.
-        salt = salt or (f"run-{row.id}" if row.agent_id in ("scriptwriter", "idea_strategist") and not row.workflow_id else "")
+        salt = salt or (f"run-{row.id}" if row.agent_id in ("scriptwriter", "idea_strategist", "content_strategist", "seo_specialist", "visual_artist", "animator", "thumbnail_designer") and not row.workflow_id else "")
         scope = gateway.RunScope(agent_run_id=row.id, workflow_id=row.workflow_id, salt=salt)
         token = gateway.scope.set(scope)
         run = Run(db, agent, row.workflow_id, db.get(AgentConfig, row.agent_id))

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -478,7 +479,13 @@ def render_job(render_job_id: int) -> dict:
     """Render one job. Failures are recorded on the render row and re-raised so the queue sees them."""
     try:
         with render_lock:
-            return _render(render_job_id)
+            started = time.monotonic()
+            done = _render(render_job_id)
+            from app.production.services import record
+            with SessionLocal() as db:
+                project_id = db.get(RenderJob, render_job_id).project_id
+            record('render', video_encoder(), engine_seconds := round(time.monotonic() - started, 1), 'seconds', 0.0, engine_seconds, project_id)
+            return done
     except JobCancelled:
         _update(render_job_id, status='cancelled', error='Cancelled by owner.', completed_at=datetime.now(timezone.utc))
         raise

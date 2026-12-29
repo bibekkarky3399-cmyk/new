@@ -1,3 +1,4 @@
+# The ten specialists in specialists.py are added when agents.py is imported.
 AGENTS = [
     {"id":"audience_researcher","name":"Audience Researcher","department":"Research","stage":"audience_definition","responsibility":"Define audience segments, needs, questions and content gaps.","inputs":["niche","channel_context"],"outputs":["audience_profile","viewer_questions"],"tools":["niche_profile_read","research_read"],"memory":["channel_preferences","audience_findings"]},
     {"id":"trend_analyst","name":"Trend Analyst","department":"Research","stage":"topic_discovery","responsibility":"Evaluate available topic-interest signals without inventing demand.","inputs":["topic","dated_observations"],"outputs":["trend_assessment","uncertainties"],"tools":["trend_observations_read","competitor_search","wikipedia_pageviews"],"memory":["trend_history"]},

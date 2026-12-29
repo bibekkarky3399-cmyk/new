@@ -6,6 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import update
 from sqlalchemy.orm import Session
+from app.system import trash
 from app.config import settings
 from app.core import job_queue
 from app.core.job_queue import PermanentError, RetryableError, current_job, enqueue_job, register_handler
@@ -425,7 +426,7 @@ def delete_upload(upload_id:int,db:Session=Depends(get_db)):
     row=db.get(UploadRequest,upload_id)
     if not row: raise HTTPException(404,'Upload request not found.')
     if row.upload_status in ('uploading','uploaded','unknown'): raise HTTPException(409,f'An upload that is {row.upload_status} is kept as a record and cannot be deleted.')
-    db.delete(row); db.commit()
+    trash.put(db,'upload draft',row.title,[row])
     return {'deleted':True,'id':upload_id}
 
 @router.post('/uploads/{upload_id}/reconcile')
@@ -519,7 +520,7 @@ def list_opportunities(db:Session=Depends(get_db)): return [_opp_dict(x) for x i
 def delete_opportunity(opp_id:int,db:Session=Depends(get_db)):
     row=db.get(BusinessOpportunity,opp_id)
     if not row: raise HTTPException(404,'Opportunity not found.')
-    db.delete(row); db.commit()
+    trash.put(db,'opportunity',getattr(row,'title','') or getattr(row,'name','') or f'Opportunity {opp_id}',[row])
     return {'deleted':True,'id':opp_id}
 
 @router.post('/revenue')
@@ -536,7 +537,7 @@ def list_revenue(db:Session=Depends(get_db)): return [_revenue_dict(x) for x in 
 def delete_revenue(rev_id:int,db:Session=Depends(get_db)):
     row=db.get(RevenueRecord,rev_id)
     if not row: raise HTTPException(404,'Revenue record not found.')
-    db.delete(row); db.commit()
+    trash.put(db,'revenue record',f'Revenue {rev_id}',[row])
     return {'deleted':True,'id':rev_id}
 
 @router.post('/costs')
@@ -553,7 +554,7 @@ def list_costs(db:Session=Depends(get_db)):
 def delete_cost(cost_id:int,db:Session=Depends(get_db)):
     row=db.get(CostRecord,cost_id)
     if not row: raise HTTPException(404,'Cost record not found.')
-    db.delete(row); db.commit()
+    trash.put(db,'cost record',f'Cost {cost_id}',[row])
     return {'deleted':True,'id':cost_id}
 
 @router.get('/business-summary')

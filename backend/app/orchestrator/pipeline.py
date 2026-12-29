@@ -1,4 +1,4 @@
-"""Executes the 20 workflow stages. A stage is completed only when its operation has really happened.
+"""Executes workflow stages: the 20 built-in ones, and the extra steps of the owner's own workflows. A stage is completed only when its operation has really happened.
 
 One background job runs a workflow from its first unfinished stage. It stops, keeping everything done so far,
 when a person must decide, an input is missing, the owner pauses or cancels, or a stage fails.
@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from fastapi import HTTPException
@@ -29,6 +30,7 @@ from app.orchestrator import agents
 from app.orchestrator.registry import STAGES
 from app.production import engine, images, quality, service, tts
 from app.production.schemas import Timeline
+from app.system.notify import notify
 
 logger = logging.getLogger(__name__)
 DONE = ("completed", "approved", "skipped")
@@ -232,7 +234,7 @@ def voice_generation(c: Ctx):
     for n, scene in enumerate(t.scenes, 1):
         key = hashlib.sha256(json.dumps([cfg.tts_provider, cfg.tts_voice, scene.narration]).encode()).hexdigest()[:24]
         if scene.narration.strip() and not (key in done and Path(done[key]).is_file()):
-            done[key] = str(tts.synthesize(scene.narration, cfg.tts_provider, cfg.tts_voice))
+            done[key] = str(tts.synthesize(scene.narration, cfg.tts_provider, cfg.tts_voice, project_id=project.id))
             c.put(voice=done)  # each scene is saved, so a restart continues from the next one
         scene.audio_path = done.get(key, "")
         if scene.audio_path:
@@ -439,12 +441,17 @@ def reset_from(db: Session, row: WorkflowProject, stage_id: str) -> None:
     row.stages_json = [s if i < index else {**s, "status": "not_started", "artifact_ref": "", "notes": "", "approved_by": "", "approved_at": "", "started_at": "", "completed_at": ""} for i, s in enumerate(row.stages_json)]
     produced = [("idea_generation", ("ideas", "idea", "batch_id")), ("idea_selection", ("idea",)), ("script_generation", ("approved_version_id",)), ("fact_checking", ("checked_version_id",)), ("production_planning", ("planned_version_id",)), ("video_rendering", ("render_id",)),
                 ("thumbnail_generation", ("thumbnail_ids", "thumbnail_id")), ("seo_packaging", ("seo_id",)), ("quality_control", ("quality",)), ("youtube_publishing", ("upload_id",)), ("analytics", ("performance_report_id",))]
-    order = [s[0] for s in STAGES]
+    order = [s["id"] for s in row.stages_json]
     context = dict(row.context_json or {})
     for sid, keys in produced:
-        if order.index(sid) >= index:
+        if sid in order and order.index(sid) >= index:
             for k in keys:
                 context.pop(k, None)
+    redone = row.stages_json[index:]
+    if any(s.get("kind") == "visuals" for s in redone) or "production_planning" in order[index:]:
+        context.pop("visuals", None)
+    if any(s.get("kind") == "compliance" for s in redone):
+        context.pop("compliance", None)
     # A redo must ask the model again; without this the cache would return the rejected answer.
     context["redo_count"] = context.get("redo_count", 0) + 1
     row.context_json = context
@@ -498,7 +505,14 @@ def run(payload: dict) -> dict:
                 if ctx := current_job():
                     ctx.progress(None, stage["name"])  # raises when the owner cancelled between two stages
                 c = Ctx(db, row)
-                ref, note = RUNNERS[sid](c)
+                step = stage.get("step") or {}
+                if step:
+                    from app.orchestrator import builder
+                    if reason := builder.unmet(c, step):
+                        set_stage(db, row, sid, "skipped", "skipped", notes=reason, completed_at=now())
+                        continue
+                work = RUNNERS[sid] if sid in RUNNERS else lambda ctx: builder.EXTRA[stage["kind"]](ctx, step)
+                ref, note = with_retries(work, c, step.get("retries", 0))
                 if c.guided and sid in REVIEW:
                     raise Waiting(f"{note} {REVIEW[sid]}", ref)
             except Waiting as exc:
@@ -527,6 +541,7 @@ def run(payload: dict) -> dict:
                 raise
             db.refresh(row)
             if state:
+                notify("action", f"{stage['name']}: {'waiting for you' if state == 'awaiting_approval' else 'blocked'}", f"{row.title}. {note}", "Workflows", f"workflow-{row.id}")
                 set_stage(db, row, sid, state, state, notes=note, artifact_ref=ref, completed_at="")
                 row.run_state, row.status = state, "blocked" if state == "blocked" else "active"
                 db.commit()
@@ -534,6 +549,23 @@ def run(payload: dict) -> dict:
                 return {"state": state, "stage": sid, "message": note}
             set_stage(db, row, sid, "completed", "completed", notes=note, artifact_ref=ref, completed_at=now())
             job_log(f"Stage completed: {stage['name']}. {note}")
+
+
+def with_retries(work, c: Ctx, retries: int):
+    """Try a step again after a temporary failure, as often as the owner chose, before the workflow stops."""
+    for attempt in range(retries + 1):
+        try:
+            return work(c)
+        except RetryableError as exc:
+            if attempt == retries:
+                raise
+            pause = min(60, max(exc.retry_after or 0, 3 * 2 ** attempt))
+            job_log(f"Attempt {attempt + 1} failed: {exc}. Trying again in {pause:.0f} seconds.", "warning")
+            c.db.rollback()
+            until = time.monotonic() + pause
+            while time.monotonic() < until:
+                check_cancelled()
+                time.sleep(min(1, pause))
 
 
 def on_stale(payload: dict, final: bool) -> None:

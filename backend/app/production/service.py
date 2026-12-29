@@ -5,11 +5,12 @@ from pathlib import Path
 from app.config import settings
 from app.core.job_queue import DurableJob, enqueue_job
 from app.models.production import MediaAsset, ProductionProject, RenderJob
-from app.production.engine import AUDIO, MEDIA, approval_problem, demo_file, duration_of, probe, storage_path
+from app.production.engine import AUDIO, MEDIA, approval_problem, asset_problem, demo_file, draft_problem, duration_of, probe, storage_path
 from app.production.images import verify_image
 from app.production.schemas import CLEARED, Timeline
 
 UPLOAD_TYPES = {'.mp4': 'video', '.mov': 'video', '.mkv': 'video', '.webm': 'video', '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.webp': 'image', '.mp3': 'audio', '.wav': 'audio', '.m4a': 'audio', '.ogg': 'audio', '.flac': 'audio'}
+OWNED = ('upload_', 'narration_', 'card_', 'thumb_', 'footage_', 'generated_', 'edited_', 'animation_')  # files this app created
 DEMO_BASIS = 'Original synthetic test media generated locally for this software demonstration. No third-party footage, music or recordings.'
 DEMO_CREDIT = 'YouTube AI Studio demo asset — generated locally; no external attribution required.'
 
@@ -24,10 +25,10 @@ def asset_dict(a: MediaAsset) -> dict:
         exists = storage_path(a.path, must_exist=False).is_file()
     except ValueError:
         exists = False
-    return {'id': a.id, 'name': a.name, 'path': a.path, 'media_type': a.media_type, 'duration': a.duration, 'rights_status': a.rights_status, 'rights_basis': a.rights_basis, 'source_url': a.source_url, 'attribution': a.attribution, 'approved': a.approved, 'file_exists': exists, 'file_url': f'/api/production/assets/{a.id}/file', 'created_at': iso(a.created_at)}
+    return {'id': a.id, 'name': a.name, 'path': a.path, 'media_type': a.media_type, 'duration': a.duration, 'rights_status': a.rights_status, 'rights_basis': a.rights_basis, 'source_url': a.source_url, 'attribution': a.attribution, 'approved': a.approved, 'creator': a.creator, 'license': a.license, 'license_expires': a.license_expires.isoformat() if a.license_expires else None, 'commercial_use': a.commercial_use, 'proof': a.proof, 'ai_generated': a.ai_generated, 'realistic': a.realistic, 'parent_id': a.parent_id, 'meta': a.meta_json or {}, 'problem': asset_problem(a), 'file_exists': exists, 'file_url': f'/api/production/assets/{a.id}/file', 'created_at': iso(a.created_at)}
 
 def render_dict(j: RenderJob) -> dict:
-    return {'id': j.id, 'project_id': j.project_id, 'status': j.status, 'progress': j.progress, 'output_path': j.output_path, 'error': j.error, 'validation': j.validation_json or {}, 'download_url': f'/api/production/renders/{j.id}/download' if j.status == 'completed' else '', 'created_at': iso(j.created_at), 'completed_at': iso(j.completed_at)}
+    return {'id': j.id, 'project_id': j.project_id, 'status': j.status, 'progress': j.progress, 'draft': bool((j.options_json or {}).get('draft')), 'version_id': j.version_id, 'output_path': j.output_path, 'error': j.error, 'validation': j.validation_json or {}, 'download_url': f'/api/production/renders/{j.id}/download' if j.status == 'completed' else '', 'created_at': iso(j.created_at), 'completed_at': iso(j.completed_at)}
 
 def register_asset(db, name: str, path: Path, media_type: str, rights_status='unverified', rights_basis='', source_url='', attribution='', approved=False) -> MediaAsset:
     asset = MediaAsset(name=name[:240], path=str(path), media_type=media_type, duration=None if media_type == 'image' else duration_of(path), rights_status=rights_status, rights_basis=rights_basis, source_url=source_url, attribution=attribution, approved=approved and rights_status in CLEARED)
@@ -77,7 +78,8 @@ def busy_workflow(db, project_id: int) -> str:
 
 def queue_render(db, project: ProductionProject, options: dict | None = None, version_id: int | None = None) -> tuple[RenderJob, DurableJob]:
     """Queue the project itself, or one platform version of it. `options` is a snapshot, so later edits cannot change it."""
-    if problem := approval_problem(project, db, Timeline.model_validate(options['timeline']) if options else None):
+    own = Timeline.model_validate(options['timeline']) if options and options.get('timeline') else None
+    if problem := draft_problem(own or Timeline.model_validate(project.timeline_json or {}), db) if (options or {}).get('draft') else approval_problem(project, db, own):
         raise ValueError(problem)
     active = db.query(RenderJob).filter(RenderJob.project_id == project.id, RenderJob.version_id == version_id, RenderJob.status.in_(('queued', 'rendering'))).first()
     if active:
@@ -112,7 +114,7 @@ def install_samples(db) -> dict:
 def safe_unlink(asset: MediaAsset, db) -> bool:
     """Delete an asset's file only when the app created it and nothing else refers to it."""
     path = storage_path(asset.path, must_exist=False)
-    owned = path.name.startswith(('upload_', 'narration_', 'card_', 'thumb_', 'footage_'))
+    owned = path.name.startswith(OWNED)
     if owned and path.is_file() and db.query(MediaAsset).filter(MediaAsset.path == asset.path, MediaAsset.id != asset.id).count() == 0:
         path.unlink()
         return True

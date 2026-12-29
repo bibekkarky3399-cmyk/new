@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from app.compliance import checks, policies, ypp
-from app.core.job_queue import PermanentError, enqueue_job
+from app.core.job_queue import PermanentError, dispatch, enqueue_job
 from app.database.session import get_db
 from app.models.control import ComplianceReport
 from app.models.production import ProductionProject
@@ -38,8 +38,10 @@ def list_policies(db: Session = Depends(get_db)):
 
 
 @router.post("/policies/check", status_code=202)
-def check_policies(db: Session = Depends(get_db)):
-    return {"job_id": enqueue_job(db, "policy_check", {}, max_attempts=1, idempotency_key="policy_check").id}
+def check_policies(background: BackgroundTasks, db: Session = Depends(get_db)):
+    job = enqueue_job(db, "policy_check", {}, max_attempts=1, idempotency_key="policy_check")
+    dispatch(background, job)
+    return {"job_id": job.id}
 
 
 @router.post("/policies/{key}/confirm")

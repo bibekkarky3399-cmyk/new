@@ -299,7 +299,7 @@ def test_workflow_cannot_skip_critical_release_gates(client):
 def test_system_readiness_reports_real_module_counts(client):
     data=client.get('/api/system/readiness').json()
     assert data['workflow_stages']==20
-    assert data['specialized_agent_contracts']==12
+    assert data['specialized_agent_contracts']==22
     assert data['agent_execution']=='prepared_task_packets_only_no_autonomous_model_worker'
     assert data['backend']=='available'
 
@@ -364,7 +364,7 @@ def test_dashboard_summary_aggregates_real_workspace_tables(client):
     assert summary['breakdown']['workflows'] == 1
     assert summary['breakdown']['research_reports'] == 1
     assert summary['breakdown']['idea_batches'] == 1
-    assert summary['breakdown']['agent_contracts'] == 12
+    assert summary['breakdown']['agent_contracts'] == 22
 
 
 def test_delete_routes_remove_records_and_cors_allows_delete(client):
@@ -589,7 +589,7 @@ def test_mocked_tts_creates_unique_files(client, monkeypatch):
     from pathlib import Path
 
     class FakeCommunicate:
-        def __init__(self, text, voice):
+        def __init__(self, text, voice, rate='+0%', pitch='+0Hz'):
             self.text = text
         async def save(self, target):
             Path(target).write_bytes(b'ID3fake-mp3-data')

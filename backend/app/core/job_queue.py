@@ -276,6 +276,9 @@ def run_job_by_id(job_id: int) -> dict | None:
         db.add(JobLog(job_id=job_id, level=level, message=note))
         db.commit()
         db.refresh(job)
+        if job.status == "failed":
+            from app.system.notify import notify
+            notify("error", f"Failed: {job.job_type.replace('_', ' ')}", job.error, "Jobs & system", f"job-failed-{job.job_type}")
         return job_dict(job)
 
 

@@ -13,6 +13,7 @@ from app.ai import gateway
 from app.core import app_settings
 from app.core.job_queue import PermanentError, dispatch, enqueue_job, request_cancel
 from app.models.ai import AgentConfig, AIProvider
+from app.system import trash
 from app.orchestrator import agents, pipeline
 from app.orchestrator.pipeline import WorkflowConfig
 from app.orchestrator.registry import HUMAN_APPROVAL
@@ -115,12 +116,8 @@ def delete_workflow(workflow_id:int,db:Session=Depends(get_db)):
     row=db.get(WorkflowProject,workflow_id)
     if not row: raise HTTPException(404,'Workflow not found.')
     if pipeline.active_job(db,workflow_id): raise HTTPException(409,'Cancel the running workflow before deleting it.')
-    for ev in db.query(WorkflowEvent).filter_by(workflow_id=workflow_id).all():
-        db.delete(ev)
-    for run in db.query(AgentRun).filter_by(workflow_id=workflow_id).all():
-        db.delete(run)
-    db.delete(row); db.commit()
-    return {'deleted':True,'id':workflow_id}
+    item=trash.put(db,'workflow',row.title,[row,*db.query(WorkflowEvent).filter_by(workflow_id=workflow_id),*db.query(AgentRun).filter_by(workflow_id=workflow_id)])
+    return {'deleted':True,'id':workflow_id,'trash_id':item.id}
 
 @router.put('/workflows/{workflow_id}/config')
 def update_workflow_config(workflow_id:int,body:WorkflowConfig,db:Session=Depends(get_db)):
@@ -170,6 +167,7 @@ class DecisionIn(BaseModel):
 @router.post('/workflows/{workflow_id}/decide')
 def decide(workflow_id:int,body:DecisionIn,background:BackgroundTasks,db:Session=Depends(get_db)):
     """Approve a reviewed stage and continue, or redo it. Phrase-protected gates are approved through the stage endpoint."""
+    from app.orchestrator import builder
     row=_editable(db,workflow_id)
     stage=next((s for s in row.stages_json if s['id']==body.stage_id),None)
     if not stage: raise HTTPException(404,'Unknown workflow stage.')
@@ -198,6 +196,7 @@ def decide(workflow_id:int,body:DecisionIn,background:BackgroundTasks,db:Session
                 if asset: asset.approved=True; asset.rights_basis+=f' Approved by {body.actor}.'
             if body.stage_id=='script_generation':
                 context['approved_version_id']=scripts.latest(db,context['project_id']).id; row.context_json=context
+            if stage.get('kind')=='visuals': builder.approve_visuals(db,row,body.actor)
             pipeline.set_stage(db,row,body.stage_id,'completed','approved',body.actor,notes=stage['notes'],approved_by=body.actor,approved_at=pipeline.now(),completed_at=pipeline.now())
     dispatch(background,pipeline.start(db,row)); db.refresh(row)
     return _workflow_dict(row)
@@ -214,8 +213,8 @@ def choose_thumbnail(workflow_id:int,asset_id:int,db:Session=Depends(get_db)):
 def update_stage(workflow_id:int,stage_id:str,body:StageUpdateRequest,background:BackgroundTasks,db:Session=Depends(get_db)):
     payload=body.model_dump()
     row=_editable(db,workflow_id)
-    if stage_id not in STAGE_BY_ID: raise HTTPException(404,'Unknown workflow stage.')
     stages=[dict(s) for s in row.stages_json]
+    if stage_id not in [s['id'] for s in stages]: raise HTTPException(404,'Unknown workflow stage.')
     idx=next(i for i,s in enumerate(stages) if s['id']==stage_id)
     status=str(payload.get('status',''))
     if status not in ('not_started','in_progress','blocked','completed','approved','skipped'):
@@ -236,6 +235,7 @@ def update_stage(workflow_id:int,stage_id:str,body:StageUpdateRequest,background
         raise HTTPException(403,'This gate requires an explicit approved status and approval phrase.')
     if status=='skipped' and stage_id in ('rights_verification','video_rendering','quality_control','human_approval','youtube_publishing'):
         raise HTTPException(403,'Critical rights, render, QC, human approval and publishing stages cannot be skipped.')
+    if stages[idx].get('kind')=='compliance' and status in ('skipped','completed'): raise HTTPException(403,'The monetization check cannot be skipped or marked by hand.')
     if status=='skipped' and not str(payload.get('notes','')).strip(): raise HTTPException(422,'A reason is required to skip a stage.')
     # Enforce concrete linked artifacts for stages that can be verified locally.
     ref=str(payload.get('artifact_ref','')).strip() or stages[idx].get('artifact_ref','')
@@ -270,7 +270,10 @@ def update_stage(workflow_id:int,stage_id:str,body:StageUpdateRequest,background
     db.commit(); db.refresh(row)
     if automated and status=='approved':
         if stage_id=='rights_verification': pipeline.on_rights_approved(db,row,stages[idx]['approved_by'])
-        dispatch(background,pipeline.start(db,row)); db.refresh(row)
+        # The owner's own workflows can end with an approval; then there is nothing left to start.
+        if row.status=='completed': row.run_state='idle'; db.commit()
+        else: dispatch(background,pipeline.start(db,row))
+        db.refresh(row)
     return _workflow_dict(row)
 
 @router.get('/workflows/{workflow_id}/events')
@@ -338,5 +341,5 @@ def read_memory(category:str|None=None,db:Session=Depends(get_db)):
 def delete_memory(entry_id:int,db:Session=Depends(get_db)):
     row=db.get(MemoryEntry,entry_id)
     if not row: raise HTTPException(404,'Memory entry not found.')
-    db.delete(row); db.commit()
+    trash.put(db,'saved note',row.key,[row])
     return {'deleted':True,'id':entry_id}

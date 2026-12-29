@@ -12,6 +12,7 @@ from app.models.production import ProductionProject, RenderJob
 from app.models.studio import PlanEntry, PlatformVersion
 from app.orchestrator.pipeline import WorkflowConfig
 from app.orchestrator.routes import saved_niche
+from app.system import trash
 from app.studio import plan, versions
 from app.studio.specs import PLATFORMS, spec
 
@@ -115,8 +116,7 @@ def delete_version(version_id: int, db: Session = Depends(get_db)):
     if db.query(RenderJob).filter(RenderJob.version_id == row.id, RenderJob.status.in_(("queued", "rendering"))).count():
         raise HTTPException(409, "Cancel the render of this version first.")
     versions.drop_upload(db, row)
-    db.delete(row)
-    db.commit()
+    trash.put(db, "platform version", row.title or row.platform, [row])
     return {"deleted": True, "id": version_id, "note": "Rendered files were kept on disk."}
 
 
@@ -217,8 +217,8 @@ def edit_plan(entry_id: int, body: PlanEdit, db: Session = Depends(get_db)):
 
 @router.delete("/plan/{entry_id}")
 def delete_plan(entry_id: int, db: Session = Depends(get_db)):
-    db.delete(_entry(db, entry_id))
-    db.commit()
+    entry = _entry(db, entry_id)
+    trash.put(db, "planned video", entry.topic, [entry])
     return {"deleted": True, "id": entry_id, "note": "A workflow that was already started is kept."}
 
 

@@ -1,6 +1,15 @@
 """Subtitle generation. Timing is proportional to text length inside each scene."""
 import importlib.util
+import re
 import textwrap
+
+
+PAUSE = re.compile(r'\[pause(?:\s+(\d+(?:\.\d+)?))?\]', re.I)
+
+
+def spoken(text: str) -> str:
+    """Narration as a viewer hears it, without [pause] marks. Used for subtitles and word counts."""
+    return re.sub(r'[ \t]{2,}', ' ', PAUSE.sub(' ', text or '')).strip()
 
 
 def whisper_available() -> bool:
@@ -17,7 +26,7 @@ def build_proportional_srt(scenes: list[dict], max_chars: int = 42) -> str:
     cues, start = [], 0.0
     for scene in scenes:
         end = start + float(scene.get('duration') or 0)
-        text = ' '.join(str(scene.get('narration') or '').split())
+        text = ' '.join(spoken(str(scene.get('narration') or '')).split())
         chunks = textwrap.wrap(text, max_chars, break_long_words=False) if text else []
         total = sum(map(len, chunks))
         cursor = start

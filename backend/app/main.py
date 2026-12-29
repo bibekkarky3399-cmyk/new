@@ -16,6 +16,10 @@ from app.content.routes import router as content_router
 from app.system.routes import router as system_router
 from app.studio.routes import router as studio_router
 from app.compliance.routes import router as compliance_router
+from app.content.growth import router as growth_router
+from app.orchestrator.builder import router as automation_router
+from app.production.studio_routes import router as create_router
+from app.system.control import router as control_router
 from app.config import PROJECT_ROOT, settings
 from app.core.job_queue import PermanentError, RetryableError, recover_stale_jobs, worker
 from app.core.logging_config import configure_logging
@@ -78,7 +82,7 @@ async def missing_file_handler(request: Request, exc: FileNotFoundError):
     return JSONResponse(status_code=404, content={"detail": "The file was not found."})
 
 
-for item in (router, intelligence_router, production_router, publishing_router, analytics_router, orchestrator_router, ai_router, content_router, system_router, studio_router, compliance_router):
+for item in (router, intelligence_router, production_router, publishing_router, analytics_router, orchestrator_router, ai_router, content_router, system_router, studio_router, compliance_router, growth_router, automation_router, create_router, control_router):
     app.include_router(item)
 
 # The built interface is served by this process, so everyday use needs one program and one port.

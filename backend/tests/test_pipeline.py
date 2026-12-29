@@ -33,7 +33,7 @@ def world(client, monkeypatch):
         Image.effect_noise((1600, 900), 80).convert("RGB").save(to, "JPEG")
         return b"", "image/jpeg"
 
-    def synthesize(text, provider="", voice=""):
+    def synthesize(text, provider="", voice="", *args, **kwargs):
         path = engine.AUDIO / f"narration_{hashlib.sha256(text.encode()).hexdigest()[:8]}_{uuid.uuid4().hex[:6]}.mp3"
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=2", "-af", "volume=0dB", str(path)], check=True)
         return path
@@ -123,7 +123,9 @@ def test_complete_guided_workflow_from_topic_to_learning(world, monkeypatch):
     assert w["status"] == "completed" and w["progress_percent"] == 100 and len(w["stages"]) == 20
     assert all(s["status"] in ("completed", "approved") for s in w["stages"])
     runs = client.get(f"/api/orchestrator/agents/runs?workflow_id={wid}").json()
-    assert {r["agent_id"] for r in runs} == {a["id"] for a in client.get("/api/orchestrator/agents").json()["agents"]}
+    # The 20 built-in stages use the 12 core agents. The other ten are started from the studios or the owner's own workflows.
+    from app.orchestrator.specialists import SPECIALIST_WORK
+    assert {r["agent_id"] for r in runs} == {a["id"] for a in client.get("/api/orchestrator/agents").json()["agents"]} - set(SPECIALIST_WORK)
     assert all(r["status"] == "completed" for r in runs)
 
 

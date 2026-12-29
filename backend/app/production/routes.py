@@ -2,6 +2,7 @@ import shutil
 from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from app.core.job_queue import ACTIVE, PermanentError, RetryableError, dispatch, register_handler, request_cancel
 from app.database.session import get_db
@@ -9,7 +10,8 @@ from app.models.jobs import DurableJob
 from app.models.production import MediaAsset, ProductionProject, RenderJob
 from app.models.studio import PlatformVersion
 from app.production import engine, images, service, tts
-from app.production.schemas import CLEARED, AssetApprove, AssetCreate, ProjectCreate, ThumbnailRequest, Timeline, TimelineUpdate, TTSRequest
+from app.production.schemas import CLEARED, Format, AssetApprove, AssetCreate, AssetDetails, ProjectCreate, ThumbnailRequest, Timeline, TimelineUpdate, TTSRequest
+from app.system import trash
 from app.production.subtitles import build_proportional_srt, whisper_available
 
 router = APIRouter(prefix='/api/production', tags=['production'])
@@ -65,11 +67,12 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
     p = _get(db, ProductionProject, project_id, 'Project')
     if db.query(RenderJob).filter(RenderJob.project_id == p.id, RenderJob.status.in_(('queued', 'rendering'))).count():
         raise HTTPException(409, 'Cancel the active render before deleting this project.')
-    db.query(RenderJob).filter_by(project_id=p.id).delete()
-    db.query(PlatformVersion).filter_by(project_id=p.id, posted_at=None).delete()
-    db.delete(p)
-    db.commit()
-    return {'deleted': True, 'id': project_id, 'note': 'Exported video files were kept on disk.'}
+    if db.query(PlatformVersion).filter(PlatformVersion.project_id == p.id, PlatformVersion.posted_at.isnot(None)).count():
+        rows = [r for r in trash.project_rows(db, p) if not (isinstance(r, PlatformVersion) and r.posted_at)]  # what was posted stays on record
+    else:
+        rows = trash.project_rows(db, p)
+    item = trash.put(db, 'project', p.title, rows)
+    return {'deleted': True, 'id': project_id, 'trash_id': item.id, 'note': 'The project is in the trash and can be restored. Exported video files were kept on disk.'}
 
 
 @router.put('/projects/{project_id}/timeline')
@@ -83,7 +86,7 @@ def save_timeline(project_id: int, body: TimelineUpdate, db: Session = Depends(g
             engine.storage_path(path)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
-    ids = {s.asset_id for s in body.scenes if s.asset_id}
+    ids = {i for s in body.scenes for i in (s.asset_id, *(x.asset_id for x in [*s.overlays, *s.sounds])) if i}
     missing = ids - {a.id for a in db.query(MediaAsset).filter(MediaAsset.id.in_(ids))}
     if missing:
         raise HTTPException(422, f'Unknown media asset: {sorted(missing)[0]}')
@@ -97,10 +100,10 @@ def save_timeline(project_id: int, body: TimelineUpdate, db: Session = Depends(g
 
 
 @router.post('/projects/{project_id}/render')
-def start_render(project_id: int, background: BackgroundTasks, db: Session = Depends(get_db)):
+def start_render(project_id: int, background: BackgroundTasks, draft: bool = False, db: Session = Depends(get_db)):
     p = _get(db, ProductionProject, project_id, 'Project')
     try:
-        render, job = service.queue_render(db, p)
+        render, job = service.queue_render(db, p, {'draft': True} if draft else None)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     dispatch(background, job)
@@ -129,7 +132,7 @@ def retry_render(render_id: int, background: BackgroundTasks, db: Session = Depe
     if old.status not in ('failed', 'cancelled'):
         raise HTTPException(409, 'Only failed or cancelled renders can be retried.')
     if not old.version_id:
-        return start_render(old.project_id, background, db)
+        return start_render(old.project_id, background, bool((old.options_json or {}).get('draft')), db)
     from app.studio import versions
     render, job = versions.queue(db, versions.get(db, old.version_id))
     dispatch(background, job)
@@ -207,6 +210,42 @@ def approve_asset(asset_id: int, body: AssetApprove, db: Session = Depends(get_d
     return service.asset_dict(a)
 
 
+@router.patch('/assets/{asset_id}')
+def edit_asset(asset_id: int, body: AssetDetails, db: Session = Depends(get_db)):
+    """Complete the rights record of a file. A change that makes it unusable withdraws nothing silently: the reason is shown."""
+    a = _get(db, MediaAsset, asset_id, 'Asset')
+    for k, v in body.model_dump(exclude_unset=True).items():
+        if v is not None or k == 'license_expires':
+            setattr(a, k, v)
+    db.commit()
+    return service.asset_dict(a)
+
+
+@router.post('/projects/{project_id}/duplicate')
+def duplicate_project(project_id: int, db: Session = Depends(get_db)):
+    p = _get(db, ProductionProject, project_id, 'Project')
+    copy = ProductionProject(title=f'{p.title[:230]} (copy)', format=p.format, duration_type=p.duration_type, script=p.script, timeline_json=dict(p.timeline_json or {}))
+    db.add(copy)
+    db.commit()
+    return service.project_dict(copy)
+
+
+class ProjectEdit(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    format: Format | None = None
+
+
+@router.patch('/projects/{project_id}')
+def edit_project(project_id: int, body: ProjectEdit, db: Session = Depends(get_db)):
+    p = _get(db, ProductionProject, project_id, 'Project')
+    if title := service.busy_workflow(db, project_id):
+        raise HTTPException(409, f'The workflow “{title}” is working on this project. Pause it before editing.')
+    for k, v in body.model_dump(exclude_none=True).items():
+        setattr(p, k, v)
+    db.commit()
+    return service.project_dict(p)
+
+
 @router.post('/assets/{asset_id}/revoke')
 def revoke_asset(asset_id: int, db: Session = Depends(get_db)):
     a = _get(db, MediaAsset, asset_id, 'Asset')
@@ -220,12 +259,11 @@ def delete_asset(asset_id: int, db: Session = Depends(get_db)):
     a = _get(db, MediaAsset, asset_id, 'Asset')
     for p in db.query(ProductionProject).all():
         t = p.timeline_json or {}
-        if any(s.get('asset_id') == a.id for s in t.get('scenes', [])) or a.path in (t.get('narration_path'), t.get('music_path')):
+        if any(a.id in (s.get('asset_id'), *(o.get('asset_id') for o in [*s.get('overlays', []), *s.get('sounds', [])])) for s in t.get('scenes', [])) or a.path in (t.get('narration_path'), t.get('music_path')):
             raise HTTPException(409, f'This asset is used by "{p.title}". Remove it there first.')
-    removed = service.safe_unlink(a, db)
-    db.delete(a)
-    db.commit()
-    return {'deleted': True, 'id': asset_id, 'file_deleted': removed}
+    files = trash.asset_files(db, a)
+    item = trash.put(db, 'asset', a.name, [a], files)
+    return {'deleted': True, 'id': asset_id, 'file_deleted': bool(files), 'trash_id': item.id}
 
 
 @router.get('/assets/{asset_id}/file')
@@ -236,7 +274,7 @@ def asset_file(asset_id: int, db: Session = Depends(get_db)):
 @router.post('/tts/synthesize')
 def synthesize(body: TTSRequest, db: Session = Depends(get_db)):
     try:
-        path = tts.synthesize(body.text, body.provider, body.voice)
+        path = tts.synthesize(body.text, body.provider, body.voice, body.rate, body.pitch, body.style)
     except PermanentError as exc:
         raise HTTPException(409, str(exc))
     except RetryableError as exc:

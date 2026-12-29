@@ -12,6 +12,8 @@ QUOTE = "built 2,710 cargo ships between 1941 and 1945"
 def reply_for(schema: dict, material: dict) -> dict:
     keys = set(schema["properties"])
     scenes = material.get("scenes", [])
+    if (special := specialist_reply(keys, material)) is not None:
+        return special
     if "segments" in keys:
         return {"segments": [{"name": "History viewers", "description": "Adults who enjoy industrial history.", "needs": ["Clear evidence"], "basis": "assumption"}], "viewer_questions": ["How were they built?", "Why so fast?", "What went wrong?"], "content_gaps": [], "assumptions_to_test": ["Viewers want engineering detail"]}
     if keys == {"topics"}:
@@ -44,7 +46,7 @@ def reply_for(schema: dict, material: dict) -> dict:
     if keys == {"scenes"}:
         return {"scenes": [{"scene_index": s["scene_index"], "asset_id": s["approved_assets"][0]["asset_id"] if s["approved_assets"] else None, "transition": "cut", "editing_note": "Hold on the hull."} for s in scenes]}
     if "concepts" in keys:
-        return {"concepts": [{"headline": h, "scene_index": n, "style": s, "reason": "Clear"} for n, (h, s) in enumerate((("Five days", "bold_left"), ("Welded fast", "bottom_bar"), ("Cold cracks", "split")))]}
+        return {"concepts": [{"headline": h, "scene_index": min(n, len(scenes) - 1) if scenes else n, "style": s, "reason": "Clear"} for n, (h, s) in enumerate((("Five days", "bold_left"), ("Welded fast", "bottom_bar"), ("Cold cracks", "split")))]}
     if "scene_indexes" in keys:
         return {"title": "How yards welded a fleet", "caption": "Welding let shipyards build cargo ships from finished sections.", "hashtags": ["history", "ships"], "scene_indexes": [s["scene_index"] for s in scenes][:2]}
     if "title_options" in keys:
@@ -115,3 +117,32 @@ class FakeProvider:
         res = client.post("/api/ai/providers", json={"name": "Fake", "kind": kind, "base_url": base, "api_key": "sk-fake-key-123456", "default_model": "fake", "context_tokens": 60000, "requests_per_minute": 1000, "max_retries": 1, **extra})
         assert res.status_code == 201, res.text
         return res.json()
+
+
+def specialist_reply(keys: set, material: dict) -> dict | None:
+    """Answers for the agents in specialists.py."""
+    if "opportunities" in keys:
+        ids = [e["evidence_id"] for e in material["evidence"]]
+        return {"opportunities": [{"topic": "Why welded ships cracked", "target_audience": "History viewers", "search_intent": "learn", "kind": "evergreen", "pillar": "Engineering", "format": "long_form", "gap": "The cited articles do not explain brittle steel.", "appeal": "A clear mystery.", "reason": "Fits the channel.", "production_complexity": "medium", "copyright_risk": "Low with public-domain footage.", "misinformation_risk": "Low with official reports.", "confidence": "low", "next_action": "Read the official report.", "evidence_ids": ids[:2]}]}
+    if "frequency_reason" in keys:
+        return {"positioning": "Clear engineering history.", "pillars": [{"name": "Engineering", "purpose": "Explain", "audience_problem": "Hard to find clear answers", "share": 70}, {"name": "People", "purpose": "Stories", "audience_problem": "History feels dry", "share": 30}], "series": [{"name": "Built fast", "pillar": "Engineering", "promise": "One build each time", "episodes": ["Ships", "Bridges"]}],
+                "long_form": "One deep video.", "shorts": "One detail each.", "evergreen": "Mostly.", "trending": "Rarely.", "retention": "Open on the mystery.", "videos_per_month": 4, "frequency_reason": "Sustainable for one person."}
+    if "title_concepts" in keys:
+        return {"search_intent": "learn", "viewer_expectation": "An explanation.", "title_concepts": [{"title": t, "thumbnail_text": "Cold cracks", "promise": "Explains the cause."} for t in ("Why welded ships cracked", "The ships that split", "Cold steel at sea")], "search_phrases": ["liberty ship", "welded ship", "ship cracked"], "improvements": []}
+    if "pronunciations" in keys:
+        return {"pronunciations": [{"written": "SS", "spoken": "S S"}], "pauses": [{"line": 1, "pause_after": 0.8, "delivery": "calm"}], "advice": "Keep it steady."}
+    if "prompts" in keys:
+        return {"prompts": [{"scene_index": s["scene_index"], "prompt": "Flat illustration of a cargo ship hull in a dry dock at dawn", "negative": "text", "realistic": False} for s in material["scenes"]]}
+    if "layout" in keys:
+        return {"layout": "timeline", "heading": "How it was built", "text": "", "number": None, "unit": "", "items": [{"label": "First", "detail": "Sections", "value": None}, {"label": "Then", "detail": "Welding", "value": None}]}
+    if "edits" in keys:
+        return {"edits": [{"scene_index": s["scene_index"], "motion": "zoom_in", "transition": "fade", "overlay_text": "Welded sections" if not s["scene_index"] else "", "reason": "Adds focus"} for s in material["scenes"]], "pacing": "Good."}
+    if "designs" in keys:
+        return {"designs": [{"headline": "Cold cracks", "scene_index": 0, "style": "clean", "reason": "Curious"}, {"headline": "Built fast", "scene_index": 0, "style": "banner", "reason": "Direct"}]}
+    if "original_contribution" in keys:
+        return {"risks": [{"category": "Controversial or sensitive subjects", "level": "low", "quote": material["title"], "reason": "War context", "correction": "Keep it factual."}], "original_contribution": "Explains the cause.", "disclosure_advice": "None needed."}
+    if "pinned_comment" in keys:
+        return {"pinned_comment": "Which ship should we look at next?", "community_post": "A new video is out.", "playlist_name": "Engineering", "checklist": ["Watch it once"]}
+    if "viewer_value" in keys:
+        return {"viewer_value": "Learns why.", "title_is_accurate": True, "issues": [], "strengths": ["Clear"]}
+    return None

@@ -20,6 +20,7 @@ from app.core import app_settings
 from app.core.job_queue import JobCancelled, PermanentError, RetryableError, backoff_seconds, check_cancelled, job_log
 from app.core.secrets import decrypt, remember
 from app.database.session import SessionLocal
+from app.models.control import ServiceUsage
 from app.models.ai import AgentConfig, AICache, AIProvider, AIUsage
 
 logger = logging.getLogger(__name__)
@@ -120,7 +121,9 @@ def status() -> dict:
 def _since(db, start: datetime) -> tuple[int, int, float]:
     row = db.execute(select(func.count(), func.coalesce(func.sum(AIUsage.input_tokens + AIUsage.output_tokens), 0), func.coalesce(func.sum(AIUsage.cost_usd), 0.0))
                      .where(AIUsage.at >= start, AIUsage.status != "cached")).one()
-    return int(row[0]), int(row[1]), float(row[2])
+    # Pictures and voices share the same spending limits.
+    other = db.scalar(select(func.coalesce(func.sum(ServiceUsage.cost_usd), 0.0)).where(ServiceUsage.at >= start))
+    return int(row[0]), int(row[1]), float(row[2]) + float(other)
 
 
 def usage_summary() -> dict:
