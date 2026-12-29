@@ -348,7 +348,7 @@ def readiness(db: Session = Depends(get_db)):
     lost = [a.name for a in db.query(MediaAsset) if not Path(a.path).is_file()]
     add("Data", "Media files", "warning" if lost else "ok", f"{len(lost)} library files are missing, such as {lost[0]}." if lost else "Every library file exists.", "Library")
     failed = db.query(DurableJob).filter(DurableJob.status == "failed", DurableJob.created_at > datetime.now(timezone.utc) - timedelta(days=7)).count()
-    add("Operation", "Background jobs", "warning" if failed else "ok", f"{failed} jobs failed in the last 7 days." if failed else "No job failed in the last 7 days.", "Jobs & system")
+    add("Operation", "Background jobs", "warning" if failed else "ok", f"{failed} {'job' if failed == 1 else 'jobs'} failed in the last 7 days." if failed else "No job failed in the last 7 days.", "Jobs & system")
     add("Operation", "Worker", "ok" if job_queue.worker.running else "critical", "Running." if job_queue.worker.running else "The background worker is not running, so nothing queued will start.", "Jobs & system")
     halted = db.query(WorkflowProject).filter(WorkflowProject.run_state.in_(("blocked", "failed"))).count()
     if halted:

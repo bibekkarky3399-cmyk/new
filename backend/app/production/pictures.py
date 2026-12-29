@@ -175,7 +175,7 @@ W, H = 1280, 720
 
 def _layer(db: Session, layer: Layer) -> Image.Image | None:
     if layer.kind == "text":
-        return images.text_overlay(layer.text, round(layer.width * W), round(layer.size * H), layer.color, layer.background) if layer.text.strip() else None
+        return images.text_overlay(layer.text, round(layer.width * W), round(layer.size * H), layer.color, layer.background, 'left') if layer.text.strip() else None
     if layer.kind == "box":
         return Image.new("RGBA", (round(layer.width * W), round(layer.height * H)), layer.color)
     if not layer.asset_id:

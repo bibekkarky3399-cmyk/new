@@ -28,7 +28,14 @@ export async function request<T = any>(method: string, path: string, body?: unkn
   return data as T
 }
 
+async function picture(path: string, body: unknown): Promise<Blob> {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  if (!r.ok) throw new ApiError(explain(await r.json().catch(() => null), r.status), r.status)
+  return r.blob()
+}
+
 export const api = {
+  picture,
   get: <T = any>(path: string) => request<T>('GET', path),
   post: <T = any>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T = any>(path: string, body?: unknown) => request<T>('PUT', path, body),

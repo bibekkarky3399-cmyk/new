@@ -37,7 +37,7 @@ def _fit(draw: ImageDraw.ImageDraw, text: str, width: int, height: int, largest:
     raise PermanentError('The text is too long to fit. Use a shorter headline.')
 
 
-def text_overlay(text: str, width: int, size: int, color: str, background: str = '') -> Image.Image:
+def text_overlay(text: str, width: int, size: int, color: str, background: str = '', align: str = 'center') -> Image.Image:
     """Wrapped text on a transparent picture no wider than `width`."""
     face, probe = font(size, text), ImageDraw.Draw(Image.new('RGBA', (1, 1)))
     lines: list[str] = []
@@ -51,12 +51,12 @@ def text_overlay(text: str, width: int, size: int, color: str, background: str =
                 line = f'{line} {word}'.strip()
         lines.append(line)
     body, stroke, pad = '\n'.join(lines), 0 if background else max(1, size // 16), max(4, size // 3)
-    x0, y0, x1, y1 = probe.multiline_textbbox((0, 0), body, font=face, spacing=size // 5, align='center', stroke_width=stroke)
+    x0, y0, x1, y1 = probe.multiline_textbbox((0, 0), body, font=face, spacing=size // 5, align=align, stroke_width=stroke)
     im = Image.new('RGBA', (int(x1 - x0) + 2 * pad, int(y1 - y0) + 2 * pad), (0, 0, 0, 0))
     draw = ImageDraw.Draw(im)
     if background:
         draw.rounded_rectangle([0, 0, im.width - 1, im.height - 1], radius=pad // 2, fill=background)
-    draw.multiline_text((pad - x0, pad - y0), body, font=face, fill=color, spacing=size // 5, align='center', stroke_width=stroke, stroke_fill='#000000')
+    draw.multiline_text((pad - x0, pad - y0), body, font=face, fill=color, spacing=size // 5, align=align, stroke_width=stroke, stroke_fill='#000000')
     return im
 
 

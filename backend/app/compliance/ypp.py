@@ -83,9 +83,9 @@ def tracker(db: Session, today: date | None = None) -> dict:
     target = tiers[0]
     blockers = [] if s else ["Enter your channel's figures first."]
     if s:
-        blockers += [f"{x['name']}: {x['remaining']:,} more needed" for x in target["all_of"] if not x["met"]]
+        blockers += [f"{x['name']}: {x['remaining']:,.0f} more needed" for x in target["all_of"] if not x["met"]]
         if not any(x["met"] for x in target["one_of"]):
-            blockers.append(" or ".join(f"{x['remaining']:,} more {'watch hours' if x['key'] == 'hours' else 'Shorts views'}" for x in target["one_of"]))
+            blockers.append(" or ".join(f"{x['remaining']:,.0f} more {'watch hours' if x['key'] == 'hours' else 'Shorts views'}" for x in target["one_of"]))
         blockers += [f"{a['name']}: {'not confirmed' if a['ok'] is None else 'no'}" for a in account if not a["ok"] and a["key"] in ("strikes", "two_step", "advanced_features")]
     features = [{"name": n, "tier": t, "numbers_met": next(x["numbers_met"] for x in tiers if x["id"] == t), "note": note} for n, t, note in (
         ("Watch-page ads", "full", ""), ("Shorts ad revenue", "full", "From 1 February 2027 members also need 10 million qualified Shorts views in the last 90 days for this income."), ("YouTube Premium revenue", "full", ""),

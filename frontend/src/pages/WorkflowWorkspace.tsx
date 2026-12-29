@@ -4,6 +4,7 @@ import type { Go } from '../App'
 import { api } from '../api'
 import { Check, Empty, Feedback, Field, JobLog, Page, Panel, PhraseApproval, Pill, label, lines, num, useAction, useGet, when } from '../ui'
 import type { Row } from '../ui'
+import { UploadApproval } from './ComplianceWorkspace'
 
 const GATES: Record<string, [string, string]> = {
   rights_verification: ['APPROVE RIGHTS CLEARANCE', 'Approve rights'],
@@ -17,7 +18,7 @@ const isLive = (w: Row) => ['queued', 'running', 'pausing'].includes(w.run_state
 export function ConfigFields({ c, set, voices, archives }: { c: Row; set: (k: string, v: any) => void; voices: Row[]; archives: Row[] }) {
   return <div className="form">
     <Field name="Working mode" hint={c.review_mode === 'guided' ? 'Stops for you to pick the idea and approve the script and voice.' : 'Only stops where a person must decide: rights, quality, release and upload.'}><select value={c.review_mode} onChange={e => set('review_mode', e.target.value)}><option value="guided">Guided</option><option value="autopilot">Fewer stops</option></select></Field>
-    <Field name="Shape"><select value={c.format} onChange={e => set('format', e.target.value)}><option value="landscape">Landscape</option><option value="vertical">Vertical (Shorts)</option></select></Field>
+    <Field name="Shape"><select value={c.format} onChange={e => set('format', e.target.value)}><option value="landscape">Landscape</option><option value="vertical">Vertical (Shorts)</option><option value="square">Square</option></select></Field>
     <Field name="Length in minutes"><input type="number" min={0.3} max={60} step={0.1} value={c.target_minutes} onChange={e => set('target_minutes', Number(e.target.value))} /></Field>
     <Field name="Language"><input value={c.language} onChange={e => set('language', e.target.value)} /></Field>
     <Field name="Tone"><input value={c.tone} onChange={e => set('tone', e.target.value)} /></Field>
@@ -50,8 +51,9 @@ function Decision({ w, stage, act, update }: { w: Row; stage: Row; act: ReturnTy
     {stage.id === 'human_approval' && pack && <div className="finding-row"><b>{pack.title}</b><p style={{ whiteSpace: 'pre-wrap' }}>{pack.description}</p><small>{pack.tags.join(', ')}</small></div>}
     {stage.id === 'human_approval' && c.thumbnail_ids?.length > 0 && <Thumbs w={w} act={act} update={update} />}
     {GATES[stage.id] && <PhraseApproval phrase={GATES[stage.id][0]} button={GATES[stage.id][1]} busy={act.busy} onApprove={(phrase, by) => update(api.patch(`${base}/stages/${stage.id}`, { status: 'approved', approval_phrase: phrase, approved_by: by }), 'Approved. The workflow continues.')} />}
-    {['script_generation', 'voice_generation'].includes(stage.id) && <div className="stage-actions"><button className="primary-button" disabled={act.busy} onClick={() => update(api.post(`${base}/decide`, { stage_id: stage.id, action: 'approve' }), 'Approved. The workflow continues.')}>Approve and continue</button></div>}
-    {item && item.approval_status !== 'approved' && <PhraseApproval phrase={item.required_phrase} button="Approve and upload" busy={act.busy} onApprove={(phrase, by) => update(api.post(`/api/publishing/uploads/${item.id}/approve`, { confirmation: phrase, approved_by: by }).then(() => api.post(`${base}/start`)), 'Approved. The upload has been queued.')} />}
+    {['visuals', 'compliance', 'approval'].includes(stage.kind) && stage.step?.message && <Empty>{stage.step.message}</Empty>}
+    {(['script_generation', 'voice_generation'].includes(stage.id) || ['visuals', 'compliance', 'approval'].includes(stage.kind)) && <div className="stage-actions"><button className="primary-button" disabled={act.busy} onClick={() => update(api.post(`${base}/decide`, { stage_id: stage.id, action: 'approve' }), 'Approved. The workflow continues.')}>Approve and continue</button></div>}
+    {item && item.approval_status !== 'approved' && <UploadApproval x={item} button="Approve and upload" busy={act.busy} onChange={upload.reload} onApprove={body => update(api.post(`/api/publishing/uploads/${item.id}/approve`, body).then(() => api.post(`${base}/start`)), 'Approved. The upload has been queued.')} />}
     {item && item.approval_status === 'approved' && <button className="primary-button" disabled={act.busy} onClick={() => update(api.post(`${base}/start`), 'Continuing.')}>Continue</button>}
   </>
 }
@@ -76,7 +78,7 @@ function Detail({ id, go, voices, archives, onChange, onDeleted }: { id: number;
       {w.status !== 'completed' && !live && !waiting && <button className="primary-button" disabled={act.busy} onClick={() => update(api.post(`${base}/start`), 'Queued.')}>{w.run_state === 'idle' && !w.completed_stages ? 'Start' : ['failed', 'blocked'].includes(w.run_state) ? 'Try again' : 'Resume'}</button>}
       {live && w.run_state !== 'pausing' && <button className="secondary-button" disabled={act.busy} onClick={() => update(api.post(`${base}/pause`), 'It will pause after the current stage.')}>Pause</button>}
       {live && <button className="secondary-button" disabled={act.busy} onClick={() => update(api.post(`${base}/cancel`), 'Cancelling the current stage.')}>Cancel</button>}
-      {!live && <button className="danger-button" onClick={async () => { if (confirm('Delete this workflow record? Its project, media and videos are kept.') && await act.run(() => api.del(base))) onDeleted() }}>Delete</button>}</>}>
+      {!live && <button className="danger-button" onClick={async () => { if (confirm('Move this workflow record to the trash? Its project, media and videos are kept.') && await act.run(() => api.del(base))) onDeleted() }}>Delete</button>}</>}>
       <div className="progress-track" role="progressbar" aria-label="Stages done" aria-valuenow={w.progress_percent} aria-valuemin={0} aria-valuemax={100}><div style={{ width: `${w.progress_percent}%` }} /></div>
       <Feedback act={act} error={error} />
       {w.stages.map((s: Row, i: number) => <div className="stage" key={s.id}>
@@ -100,7 +102,7 @@ export default function WorkflowWorkspace({ go }: { go: Go }) {
   useEffect(() => { if (defaults.data) setConfig({ ...defaults.data, source_urls: [], privacy_status: 'private' }) }, [defaults.data])
   const subject = area ?? niche.data?.name ?? ''
   const voices = caps.data?.tts ?? [], shown = list.data?.find(w => w.id === open)
-  return <Page icon={<Activity size={23} />} title="Workflows" intro="Twenty stages from topic to published video. A stage counts as done only when its work really happened.">
+  return <Page icon={<Activity size={23} />} title="Workflows" intro="From topic to published video in twenty stages, or in your own steps from Automation. A stage counts as done only when its work really happened.">
     {ai.data && !ai.data.configured && <div className="activity-note"><span>{ai.data.message} <button className="text-button" onClick={() => go('AI providers')}>Set up a model</button></span></div>}
     <Panel title="New workflow">
       <div className="form"><Field name="Topic" wide><input value={topic} onChange={e => setTopic(e.target.value)} placeholder="What should the video be about?" /></Field><Field name="Subject area of the channel" hint="Filled in from the channel profile in Settings" wide><input value={subject} onChange={e => setArea(e.target.value)} placeholder="For example: industrial history" /></Field></div>

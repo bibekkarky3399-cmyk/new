@@ -1,0 +1,2 @@
+# Optional: scripts\install.ps1 -Extras. Cuts people and objects out of pictures on this computer.
+rembg[cpu]>=2.0.60,<3

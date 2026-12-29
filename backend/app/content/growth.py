@@ -89,7 +89,7 @@ def plan_opportunity(oid: int, publish_on: date, db: Session = Depends(get_db)):
     from app.orchestrator.routes import saved_niche
     row = _opportunity(db, oid)
     if not (niche := saved_niche(db)):
-        raise HTTPException(409, "Describe your channel under Audience first.")
+        raise HTTPException(409, "Describe your channel under Settings first.")
     entry = PlanEntry(topic=row.topic[:240], niche=niche, publish_on=publish_on, config_json={})
     row.status = "planned"
     db.add(entry)

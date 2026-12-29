@@ -43,7 +43,7 @@ function History() {
 
 export default function AgentsWorkspace({ go }: { go: Go }) {
   const { data, error, reload } = useGet<Row>('/api/orchestrator/agents'), providers = useGet<Row[]>('/api/ai/providers'), [tab, setTab] = useState('Agents')
-  return <Page icon={<Bot size={23} />} title="Agents" intro={data?.execution_note ?? 'Twelve specialists with fixed inputs, outputs and tools.'} actions={data && !data.provider.configured && <button className="primary-button" onClick={() => go('AI providers')}>Set up a model</button>}>
+  return <Page icon={<Bot size={23} />} title="Agents" intro={data?.execution_note ?? 'Specialists with fixed inputs, outputs and tools.'} actions={data && !data.provider.configured && <button className="primary-button" onClick={() => go('AI providers')}>Set up a model</button>}>
     <Feedback error={error} /><Tabs tabs={['Agents', 'History']} value={tab} onChange={setTab} />
     {tab === 'History' ? <History /> : <div className="two">{data?.agents.map((a: Row) => <Agent key={a.id} a={a} configured={data.provider.configured || !!a.config.provider_id} providers={providers.data ?? []} onChange={reload} />)}</div>}
   </Page>

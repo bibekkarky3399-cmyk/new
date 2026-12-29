@@ -82,7 +82,7 @@ def strategist(run: Run, i: StrategistIn) -> dict:
     db, own = run.db, app_settings.read("strategy")
     niche = run.tools.use("niche_profile_read", _niche, db, i.niche)
     if not niche.get("name"):
-        raise PermanentError("Describe your channel under Audience first, or enter a niche.")
+        raise PermanentError("Describe your channel under Settings first, or enter a niche.")
     if i.task == "strategy":
         videos = [{"title": v.title, "views": v.views, "average_view_seconds": round(v.average_view_duration)} for v in db.query(VideoPerformance).order_by(VideoPerformance.views.desc()).limit(15)]
         saved = [{"topic": o.topic, "pillar": o.pillar, "kind": o.kind} for o in db.query(ContentOpportunity).filter(ContentOpportunity.status.in_(("saved", "planned"))).limit(20)]

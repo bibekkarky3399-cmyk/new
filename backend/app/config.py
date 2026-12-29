@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-APP_VERSION = "2.2.0"
+APP_VERSION = "3.0.0"
 # Populate os.environ from .env without overriding explicit shell/test env vars.
 # Use utf-8-sig so Windows BOM-prefixed .env files do not corrupt the first key.
 load_dotenv(PROJECT_ROOT / ".env", override=False, encoding="utf-8-sig")

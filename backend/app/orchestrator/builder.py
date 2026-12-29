@@ -378,7 +378,7 @@ def begin(db: Session, t: WorkflowTemplate, body: StartIn, by: str = "owner"):
         raise PermanentError("Enter a topic for this workflow.")
     niche = body.niche or saved_niche(db)
     if not niche:
-        raise PermanentError("Describe your channel under Audience first, or enter a niche.")
+        raise PermanentError("Describe your channel under Settings first, or enter a niche.")
     config = {k: v for k, v in clean.config.items() if k != "starts_from"} | {"topic": topic}
     row = WorkflowProject(title=(topic or f"{t.name} {datetime.now():%Y-%m-%d}")[:240], niche=niche, status="active", stages_json=stage_rows(clean.steps), config_json=config, context_json=context)
     t.last_started_at = datetime.now(timezone.utc)

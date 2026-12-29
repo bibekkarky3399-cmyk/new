@@ -27,7 +27,7 @@ export default function Dashboard({ go }: { go: Go }) {
     <Feedback act={act} />
     {setup.length > 0 && <Panel title="Set-up still needed">{setup.map(x => <div className="source-row" key={x.name}><div><b>{x.name}</b><small>{x.why}</small></div><button className="secondary-button" onClick={() => go(x.page)}>Open</button></div>)}</Panel>}
     <div className="stats-grid">
-      <Stat name="System" value={s?.system_status ?? '…'} note={s && `${s.failed_jobs_24h} jobs failed in 24 hours`} />
+      <Stat name="System" value={s?.system_status ?? '…'} note={s && `${s.failed_jobs_24h} ${s.failed_jobs_24h === 1 ? 'job' : 'jobs'} failed in 24 hours`} />
       <Stat name="Active jobs" value={s?.running_jobs ?? '…'} note={b && `${b.active_renders} renders, ${b.pending_uploads} pending uploads`} />
       <Stat name="Workflows" value={b?.workflows ?? '…'} note={s && `${s.workflows_waiting} waiting for you, ${s.workflows_blocked} blocked or failed`} />
       <Stat name="AI use today" value={usage.data ? money(usage.data.today.cost_usd) : '…'} note={usage.data && `${num(usage.data.today.tokens)} tokens in ${usage.data.today.calls} calls${usage.data.calls_with_unknown_price_month ? '. Some prices are unknown' : ''}`} />

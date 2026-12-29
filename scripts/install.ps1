@@ -1,5 +1,5 @@
 # First-time setup and upgrades. Safe to run again: it never touches your database, media or .env.
-param([switch]$SkipFrontendBuild)
+param([switch]$SkipFrontendBuild, [switch]$Extras)
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
@@ -22,6 +22,7 @@ if (-not (Test-Path $Python)) {
 & $Python -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)"
 if ($LASTEXITCODE -ne 0) { throw "Python 3.12 or newer is required. Install it, delete the .venv folder and run this script again." }
 Invoke-Checked "Installing backend packages" { & $Python -m pip install --disable-pip-version-check -q -r (Join-Path $Root "backend\requirements.txt") }
+if ($Extras) { Invoke-Checked "Installing the optional AI background cut-out" { & $Python -m pip install --disable-pip-version-check -q -r (Join-Path $Root "backend\requirements-extras.txt") } }
 
 if (-not $SkipFrontendBuild) {
     if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw "Node.js is required to build the dashboard: winget install OpenJS.NodeJS.LTS" }

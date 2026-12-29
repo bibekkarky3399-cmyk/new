@@ -76,7 +76,7 @@ export const when = (v?: string | null) => {
   const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(v) ? v : `${v}Z`)
   return isNaN(+d) ? v : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
-export const bytes = (n: number) => n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`
+export const bytes = (n: number) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`
 export const lines = (s: string) => s.split(/\r?\n/).map(x => x.trim()).filter(Boolean)
 export const isoDay = (daysAgo = 0) => new Date(Date.now() - daysAgo * 864e5).toISOString().slice(0, 10)
 /** Only ever link to web addresses, because source URLs come from outside. */
@@ -87,6 +87,7 @@ const TONE: Record<string, string> = {
   completed: 'success', approved: 'success', uploaded: 'success', supported: 'success', clear: 'success', enabled: 'success', connected: 'success',
   failed: 'danger', blocked: 'danger', unsupported: 'danger', conflicting: 'danger', unknown: 'danger', disabled: 'pending',
   running: 'active', in_progress: 'active', rendering: 'active', uploading: 'active', cancelling: 'active', pausing: 'active',
+  pass: 'success', ok: 'success', current: 'success', warning: 'pending', critical: 'danger', changed: 'danger', unread: 'pending', unreachable: 'pending',
   posted: 'success', needs_review: 'pending', outdated: 'pending', draft: 'pending', planned: 'pending', workflow_deleted: 'pending', idle: 'pending',
   queued: 'pending', awaiting_approval: 'pending', partial: 'pending', paused: 'pending', cancelled: 'pending', prepared: 'pending',
 }
@@ -193,3 +194,50 @@ export function useProject() {
   const project = list.data?.find(p => p.id === id) ?? null
   return { id: project ? id : null, setId, projects: list.data ?? [], project, reload: list.reload, error: list.error }
 }
+
+/* ---------- shared by the studios ---------- */
+
+/** Show pictures the backend draws from unsaved work. Calls are delayed a little while you type. */
+export function useDrawing(path: string, body: any, on = true) {
+  const [src, setSrc] = useState(''), [error, setError] = useState(''), text = JSON.stringify(body)
+  useEffect(() => {
+    if (!on) return
+    let live = true
+    const t = window.setTimeout(async () => {
+      try { const b = await api.picture(path, JSON.parse(text)); if (live) { setSrc(URL.createObjectURL(b)); setError('') } } catch (e: any) { if (live) setError(e.message) }
+    }, 350)
+    return () => { live = false; window.clearTimeout(t) }
+  }, [path, text, on])
+  useEffect(() => () => { if (src) URL.revokeObjectURL(src) }, [src])
+  return { src, error }
+}
+
+/** Follow one background job and report when it ends. */
+export function JobProgress({ id, onDone }: { id: number; onDone: () => void }) {
+  const act = useAction(), told = useRef(0), { data: j } = useGet<Row>(`/api/system/jobs/${id}`, x => ['queued', 'running', 'cancelling'].includes(x.status) && 1200)
+  const live = !!j && ['queued', 'running', 'cancelling'].includes(j.status)
+  useEffect(() => { if (j && !live && told.current !== id) { told.current = id; onDone() } }, [j, live, id, onDone])
+  if (!j) return <Empty>Starting…</Empty>
+  return <div><div className="stage-actions"><Pill status={j.status} /><small className="muted">{j.message}</small>{live && <button className="secondary-button" onClick={() => act.run(() => api.post(`/api/system/jobs/${id}/cancel`), 'Cancellation requested.')}>Cancel</button>}</div>
+    {live && <Meter percent={j.progress ?? 0} text={`${j.progress ?? 0}%`} />}<Feedback act={act} error={j.status === 'failed' ? j.error : ''} /></div>
+}
+
+type SettingField = [key: string, name: string, kind?: 'text' | 'long' | 'number' | 'check' | 'color', hint?: string]
+/** Edit one group of saved settings. The backend validates it and falls back to its own defaults on reset. */
+export function SettingsForm({ group, fields, title, intro, children, onSaved }: { group: string; fields: SettingField[]; title: string; intro?: string; children?: (s: Row, set: (k: string, v: any) => void) => ReactNode; onSaved?: () => void }) {
+  const saved = useGet<Row>(`/api/settings/${group}`), [s, setS] = useState<Row | null>(null), act = useAction()
+  useEffect(() => setS(saved.data), [saved.data])
+  const set = (k: string, v: any) => setS(x => ({ ...x, [k]: v }))
+  if (!s) return <Panel title={title}><Empty>{saved.error || 'Loading…'}</Empty></Panel>
+  return <Panel title={title} intro={intro}><div className="form">{fields.map(([k, name, kind = 'text', hint]) => kind === 'check' ? <Check key={k} checked={!!s[k]} onChange={v => set(k, v)}>{name}</Check>
+    : <Field key={k} name={name} hint={hint} wide={kind === 'long'}>{kind === 'long' ? <textarea value={s[k] ?? ''} onChange={e => set(k, e.target.value)} /> : <input type={kind} step="any" value={s[k] ?? ''} onChange={e => set(k, kind === 'number' ? Number(e.target.value) : e.target.value)} />}</Field>)}</div>
+    {children?.(s, set)}
+    <div className="stage-actions"><button className="primary-button" disabled={act.busy} onClick={async () => { if (await act.run(() => api.put(`/api/settings/${group}`, s), 'Saved.')) onSaved?.() }}>Save</button><button className="secondary-button" disabled={act.busy} onClick={async () => { if (confirm(`Set “${title}” back to its defaults? The current values are kept in the audit history.`) && await act.run(() => api.post(`/api/control/settings/${group}/reset`), 'Defaults restored.')) { saved.reload(); onSaved?.() } }}>Reset</button></div><Feedback act={act} /></Panel>
+}
+
+export const AssetSelect = ({ assets, value, onChange, kinds = ['image'], name = 'File', none = 'None' }: { assets: Row[]; value: number | null; onChange: (v: number | null) => void; kinds?: string[]; name?: string; none?: string }) =>
+  <Field name={name}><select value={value ?? ''} onChange={e => onChange(e.target.value ? Number(e.target.value) : null)}><option value="">{none}</option>{assets.filter(a => kinds.includes(a.media_type)).map(a => <option key={a.id} value={a.id}>#{a.id} {a.name}{a.approved ? '' : ' (rights not approved)'}</option>)}</select></Field>
+export const Num = ({ name, value, onChange, step = 0.05, min, max, hint }: { name: string; value: any; onChange: (v: any) => void; step?: number; min?: number; max?: number; hint?: string }) =>
+  <Field name={name} hint={hint}><input type="number" step={step} min={min} max={max} value={value ?? ''} onChange={e => onChange(e.target.value === '' ? null : Number(e.target.value))} /></Field>
+export const Pick = ({ name, value, options, onChange }: { name: string; value: any; options: readonly (string | [string, string])[]; onChange: (v: string) => void }) =>
+  <Field name={name}><select value={value ?? ''} onChange={e => onChange(e.target.value)}>{options.map(o => { const [v, n] = Array.isArray(o) ? o : [o, label(o)]; return <option key={v} value={v}>{n}</option> })}</select></Field>

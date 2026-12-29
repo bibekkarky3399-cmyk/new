@@ -174,7 +174,7 @@ def copyright_check(s: Subject) -> dict:
         if a.source_url and not a.creator:
             status = _worst(status, "warning")
             findings.append(f"The creator of “{a.name}” is not recorded.")
-    return _result("copyright", name, status, f"All {len(s.assets)} files have approved rights records." if status == "pass" else "Some rights records are incomplete.", findings, ["Complete the records under Asset library, and add missing credits to the description."] if findings else [], "copyright")
+    return _result("copyright", name, status, f"All {len(s.assets)} files have approved rights records." if status == "pass" else "Some rights records are incomplete.", findings, ["Complete the records under Library, and add missing credits to the description."] if findings else [], "copyright")
 
 
 def advertiser(s: Subject) -> dict:
